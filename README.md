@@ -16,7 +16,16 @@ npm start
 3. Put the projector and phones on a network that permits devices to reach the laptop. Scan the QR or open the link shown under it. A QR created from a localhost URL only works on that same laptop.
 4. Start the ready check, reveal results, and return to the lobby to repeat. The link stays the same for all rounds in a room.
 
-The starter includes one ready check for rehearsing the full flow. Phones see the current phase and their saved selection. The projected results show aggregate counts.
+## Build the first network
+
+1. From the host console select **Open research questions**. Each phone picks one answer per question about a single project, then submits all three together.
+2. The host sees the number of submitted profiles and three private previews. Compare the graphs with at least one match, at least two matches, and the fixed 24-node backup. Each preview includes links, density, components, largest component, isolates, and triangles.
+3. Choose **Show network** to freeze the selected graph on the projector. A newer submission invalidates an older preview selection. To revisit the choice, select **Reopen research questions**. Existing submissions are retained.
+4. Only submitted profiles create vertices in the live network. “Other / no single answer” never counts as a match. The backup graph uses fictional anonymous vertices. Late arrivals can still join the room after the graph has been frozen.
+
+The pre-existing ready check is available from the lobby. The five estimation questions will be a separate stage.
+
+Research option labels are maintained in `network.js`. They were informed by the FRS Parma audience, including research at [City Science Laboratory](https://physycom.github.io/team/), [CREF](https://www.cref.it/en/news-en/economic-complexity-and-matrix-factorization-inferring-hidden-capabilities-in-municipal-production-networks/), [Groningen](https://www.rug.nl/research/department-of-sociology/research/research-themes/statistical-methods-analysis-social-networks?lang=en) and the [Statistical Physics and Complex Systems community in Parma](https://www.fisicastatistica.unipr.it/conf/PARMA2026/welcome_E.php). Participants choose their own profiles.
 
 ## Host it for phones on different networks
 
@@ -33,6 +42,7 @@ Keep a single server instance for this version. Rooms, player identities, and an
 ## Extend the quiz
 
 - `rounds.js` defines the ready check text and choices.
+- `network.js` defines the research questions, matching rules, backup topology, and preview metrics.
 - `server.js` owns the room state, phase transitions, answers, and projected results. The transition flow is lobby → round → results → lobby. A round number guards against actions from an earlier round.
 - `public/app.js` has the three client views. Polling reloads a snapshot of the current room, so clients can skip directly to the latest phase after a disconnection.
 - `npm test` exercises the HTTP flow with two isolated players, late reconnection, a stale answer, and a server restart.

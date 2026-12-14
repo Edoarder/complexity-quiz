@@ -6,10 +6,12 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { readyCheck } from './rounds.js';
+import { networkQuestions, validProfile, networkPreviews } from './network.js';
 
 const publicDirectory = fileURLToPath(new URL('./public/', import.meta.url));
 const assets = new Map([
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+  ['/graph.js', ['graph.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
 ]);
@@ -79,6 +81,7 @@ export function createQuizServer({
   const stateFile = join(dataDirectory, 'rooms.json');
   let rooms = readRooms(stateFile);
   const presence = new Map();
+  const previewCache = new WeakMap();
   const hostSession = createHmac('sha256', hostKey).update('complexity-quiz-host-v1').digest('hex');
   const originOverride = publicOrigin ? new URL(publicOrigin).origin : undefined;
   const page = readFileSync(join(publicDirectory, 'index.html'), 'utf8');
@@ -106,19 +109,31 @@ export function createQuizServer({
     return rooms[code];
   }
 
+  function previewsFor(room) {
+    if (!previewCache.has(room)) {
+      previewCache.set(room, networkPreviews(Object.values(room.networkProfiles)));
+    }
+    return previewCache.get(room);
+  }
+
   function publicState(room) {
     const players = Object.values(room.players);
     const now = Date.now();
     const counts = Object.fromEntries(readyCheck.options.map(({ id }) => [id, 0]));
     for (const answer of Object.values(room.answers)) counts[answer]++;
+    const collecting = room.phase === 'network-setup';
     return {
       code: room.code,
       phase: room.phase,
       round: room.round,
       joined: players.length,
       online: players.filter(({ id }) => now - (presence.get(id) ?? 0) < aliveFor).length,
-      submitted: Object.keys(room.answers).length,
-      activity: room.phase === 'lobby' ? null : readyCheck,
+      submitted: Object.keys(collecting ? room.networkProfiles : room.answers).length,
+      activity: ['round', 'results'].includes(room.phase) ? readyCheck : null,
+      ...(collecting ? { questions: networkQuestions } : {}),
+      ...(room.phase === 'network' ? { network: {
+        source: room.network.source, nodeCount: room.network.nodeCount, edges: room.network.edges,
+      } } : {}),
       results: room.phase === 'results' ? counts : null,
     };
   }
@@ -173,6 +188,15 @@ export function createQuizServer({
       if (method === 'POST') return reply(res, 201, { code: newRoom().code });
     }
 
+    if (method === 'GET' && path === '/api/host/state') {
+      requireHost(req);
+      const room = getRoom(code);
+      const setup = room.phase === 'network-setup' ? {
+        revision: room.networkRevision,
+        previews: previewsFor(room),
+      } : {};
+      return reply(res, 200, { ...publicState(room), ...setup });
+    }
     if (method === 'GET' && path === '/api/state') return reply(res, 200, publicState(getRoom(code)));
     if (method === 'GET' && path === '/api/qr') {
       getRoom(code);
@@ -185,7 +209,12 @@ export function createQuizServer({
       const id = identity(req, res, room, secure);
       const player = room.players[id];
       if (player) presence.set(id, Date.now());
-      return reply(res, 200, { ...publicState(room), player: player ? { name: player.name } : null, answer: room.answers[id] ?? null });
+      return reply(res, 200, {
+        ...publicState(room),
+        player: player ? { name: player.name } : null,
+        answer: room.answers[id] ?? null,
+        profile: room.networkProfiles?.[id] ?? null,
+      });
     }
     if (method === 'POST' && path === '/api/join') {
       const { nickname } = await bodyOf(req);
@@ -200,6 +229,55 @@ export function createQuizServer({
         saveRoom({ ...room, players: { ...room.players, [id]: { id, name } } });
       }
       presence.set(id, Date.now());
+      return reply(res, 200, { ok: true });
+    }
+    if (method === 'POST' && path === '/api/profile') {
+      const { round, profile } = await bodyOf(req);
+      const room = getRoom(code);
+      const id = cookie(req, 'quiz_player_' + code);
+      if (!/^[a-f0-9]{40}$/.test(id ?? '') || !room.players[id]) fail(401, 'Join the room before answering.');
+      if (room.phase !== 'network-setup' || room.round !== round) fail(409, 'The network setup has closed.');
+      if (!validProfile(profile)) fail(400, 'Choose one option for each question.');
+      const previous = room.networkProfiles[id];
+      if (!previous || networkQuestions.some(({ id: question }) => previous[question] !== profile[question])) {
+        saveRoom({
+          ...room,
+          networkProfiles: { ...room.networkProfiles, [id]: profile },
+          networkRevision: room.networkRevision + 1,
+        });
+      }
+      presence.set(id, Date.now());
+      return reply(res, 200, { ok: true });
+    }
+    if (method === 'POST' && path === '/api/host/network') {
+      requireHost(req);
+      const { action, round, revision, choice } = await bodyOf(req);
+      const room = getRoom(code);
+      if (room.round !== round) fail(409, 'The room has moved on. Try again.');
+      if (action === 'open' && room.phase === 'lobby') {
+        saveRoom({ ...room, phase: 'network-setup', round: round + 1, networkProfiles: {}, networkRevision: 0 });
+      } else if (action === 'publish' && room.phase === 'network-setup') {
+        if (room.networkRevision !== revision) fail(409, 'New answers arrived. Review the updated previews and try again.');
+        const previews = previewsFor(room);
+        const selected = typeof choice === 'string' && Object.hasOwn(previews, choice) ? previews[choice] : null;
+        if (!selected || (choice !== 'fallback' && selected.graph.nodeCount < 2)) {
+          fail(400, 'Choose the backup graph or wait for at least two responses.');
+        }
+        saveRoom({
+          ...room,
+          phase: 'network',
+          network: {
+            ...selected.graph,
+            source: choice,
+            nodePlayers: choice === 'fallback' ? [] : Object.keys(room.networkProfiles),
+          },
+        });
+      } else if (action === 'reopen' && room.phase === 'network') {
+        const { network, ...setup } = room;
+        saveRoom({ ...setup, phase: 'network-setup', round: round + 1 });
+      } else {
+        fail(409, 'The room has moved on. Try again.');
+      }
       return reply(res, 200, { ok: true });
     }
     if (method === 'POST' && path === '/api/answer') {

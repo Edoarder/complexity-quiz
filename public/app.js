@@ -1,3 +1,5 @@
+import { networkDiagram } from './graph.js';
+
 const app = document.querySelector('#app');
 const connection = document.querySelector('#connection');
 const view = document.body.dataset.view;
@@ -111,6 +113,43 @@ function refreshCounts(state) {
   }
 }
 
+function renderProfile(state) {
+  const panel = section('Build the network', 'Think of one research project. Pick the closest option for each question.');
+  const wrapper = element('form', '', { className: 'profile-form' });
+  for (const question of state.questions) {
+    const field = element('select', '', { id: question.id, name: question.id, required: true });
+    field.append(element('option', 'Select one', { value: '', disabled: true }));
+    for (const option of question.options) {
+      field.append(element('option', option.label, { value: option.id }));
+    }
+    field.value = state.profile?.[question.id] ?? '';
+    wrapper.append(element('label', question.label, { htmlFor: field.id }), field);
+  }
+  const button = element('button', state.profile ? 'Update answers' : 'Submit answers');
+  const message = 'Answers saved. Look at the main screen. You can update your answers until the network is shown.';
+  const status = element('p', state.profile ? message : '', { className: 'feedback', role: 'status' });
+  wrapper.append(button, status);
+  wrapper.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    try {
+      await api('profile' + roomQuery, {
+        round: state.round,
+        profile: Object.fromEntries(new FormData(wrapper)),
+      });
+      status.textContent = message;
+      button.textContent = 'Update answers';
+      await poll();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  panel.append(wrapper, tag('Room ' + room));
+  return panel;
+}
+
 function renderPlayer(state) {
   let panel;
   if (!state.player) {
@@ -121,6 +160,11 @@ function renderPlayer(state) {
     });
   } else if (state.phase === 'lobby') {
     panel = section('You’re in, ' + state.player.name + '.', 'Leave this page open. Your next activity will appear here.');
+    panel.append(tag('Room ' + room));
+  } else if (state.phase === 'network-setup') {
+    panel = renderProfile(state);
+  } else if (state.phase === 'network') {
+    panel = section('Network revealed', 'Look at the main screen. Stay in the room for the quiz.');
     panel.append(tag('Room ' + room));
   } else if (state.phase === 'results') {
     panel = section('Responses are in', 'Look at the main screen. You’ll stay in the room for the next activity.');
@@ -153,10 +197,26 @@ function refreshAnswer(state) {
   }
 }
 
+const networkChoices = {
+  'match-1': ['1 shared answer', 'At least one matching answer'],
+  'match-2': ['2 shared answers', 'At least two matching answers'],
+  fallback: ['Backup network', 'Fixed sample graph'],
+};
+
 function renderScreen(state) {
+  if (state.phase === 'network') {
+    const panel = section('The Fostering network', networkChoices[state.network.source][1]);
+    panel.classList.add('network-stage');
+    const chart = element('div', '', { className: 'network-chart' });
+    chart.append(networkDiagram(state.network));
+    panel.append(chart, link('Join room ' + room, playerPage));
+    app.replaceChildren(panel);
+    return;
+  }
   const layout = element('div', '', { className: 'screen-grid' });
   const headings = {
     lobby: ['Complexity Quiz', 'Scan the QR code to join on your phone.'],
+    'network-setup': ['Build the network', 'Scan the QR code and answer three questions about your research.'],
     round: [state.activity?.title, state.activity?.prompt],
     results: ['Ready check results', 'Responses from the room'],
   };
@@ -185,11 +245,46 @@ function renderScreen(state) {
   app.replaceChildren(layout);
 }
 
+function renderNetworkPreviews(panel, state) {
+  const grid = element('div', '', { className: 'network-previews' });
+  for (const [choice, { graph, stats }] of Object.entries(state.previews)) {
+    const [label, detail] = networkChoices[choice];
+    const card = element('section', '', { className: 'network-preview' });
+    card.append(element('h2', label), element('p', detail));
+    if (graph.nodeCount) card.append(networkDiagram(graph));
+    else card.append(element('p', 'Waiting for answers.', { className: 'network-placeholder' }));
+    const measures = element('dl', '', { className: 'network-measures' });
+    for (const [term, value] of [
+      ['Nodes', stats.nodes], ['Links', stats.links], ['Density', Math.round(stats.density * 100) + '%'],
+      ['Components', stats.components], ['Largest component', stats.largest],
+      ['Isolates', stats.isolates], ['Triangles', stats.triangles],
+    ]) {
+      const item = element('div', '');
+      item.append(element('dt', term), element('dd', String(value)));
+      measures.append(item);
+    }
+    card.append(measures);
+    action(card, 'Show ' + (choice === 'fallback' ? 'backup network' : 'network · ' + label), async () => {
+      await api('host/network' + roomQuery, {
+        action: 'publish', choice, round: state.round, revision: state.revision,
+      });
+      await poll();
+    });
+    if (choice !== 'fallback' && graph.nodeCount < 2) card.lastChild.disabled = true;
+    card.append(element('p', '', { className: 'feedback', role: 'status' }));
+    grid.append(card);
+  }
+  panel.append(grid);
+}
+
 function renderHost(state) {
   const explanation = {
     lobby: 'Open the projector view and let everyone join. Start when the room is ready.',
     round: 'Responses come in live. Reveal the totals when you’re ready.',
     results: 'Results are visible on the projector. Return to the lobby to run another round.',
+    'network-setup': 'Compare the live previews, then choose which network to freeze and project. Only submitted profiles are included. “Other” does not create links.',
+    network: 'The selected network is frozen on the projector. Players can stay in the room.',
+
   };
   const next = {
     lobby: ['Start ready check', 'start'], round: ['Reveal results', 'reveal'], results: ['Return to lobby', 'lobby'],
@@ -198,12 +293,26 @@ function renderHost(state) {
   panel.append(tag('Room ' + room), counts());
   const controls = element('div', '', { className: 'controls' });
   controls.append(element('a', 'Open projector view', { href: screenPage, target: '_blank', rel: 'noopener', className: 'text-link' }));
-  action(controls, next[state.phase][0], async () => {
-    await api('host/phase' + roomQuery, { action: next[state.phase][1], round: state.round });
-    await poll();
-  });
+  if (state.phase === 'lobby' || state.phase === 'network') {
+    const opening = state.phase === 'lobby';
+    action(controls, opening ? 'Open research questions' : 'Reopen research questions', async () => {
+      await api('host/network' + roomQuery, { action: opening ? 'open' : 'reopen', round: state.round });
+      await poll();
+    });
+  }
+  if (next[state.phase]) {
+    const [label, command] = next[state.phase];
+    action(controls, label, async () => {
+      await api('host/phase' + roomQuery, { action: command, round: state.round });
+      await poll();
+    }, state.phase === 'lobby');
+  }
   controls.append(link('All rooms', '/host'), element('p', '', { className: 'feedback', role: 'status' }));
   panel.append(controls);
+  if (state.phase === 'network-setup') {
+    panel.classList.add('host-wide');
+    renderNetworkPreviews(panel, state);
+  }
   app.replaceChildren(panel);
 }
 
@@ -251,8 +360,9 @@ async function poll() {
   if (polling) return;
   polling = true;
   try {
-    const state = await api((view === 'play' ? 'player' : 'state') + roomQuery);
-    const key = [state.phase, state.round, Boolean(state.player)].join('/');
+    const endpoint = { play: 'player', host: 'host/state', screen: 'state' }[view];
+    const state = await api(endpoint + roomQuery);
+    const key = [state.phase, state.round, Boolean(state.player), state.revision].join('/');
     if (key !== renderKey) {
       if (view === 'play') renderPlayer(state);
       if (view === 'screen') renderScreen(state);
@@ -265,6 +375,12 @@ async function poll() {
     reconnectDelay = 1500;
     updateConnection('Live', 'live');
   } catch (error) {
+    if (view === 'host' && error.status === 401) {
+      updateConnection('', '');
+      polling = false;
+      await hostGate();
+      return;
+    }
     if (error.status === 404) {
       const panel = section('Room unavailable', error.message);
       panel.append(link(view === 'host' ? 'All rooms' : 'Enter a room code', view === 'host' ? '/host' : '/play'));

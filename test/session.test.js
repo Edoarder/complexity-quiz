@@ -87,3 +87,68 @@ test('a participant resumes after leaving, a round transition, and a restart', a
   });
   assert.equal(invalidOrigin.status, 403);
 });
+
+test('the organizer compares, freezes and replaces a network while replies remain private', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'complexity-network-test-'));
+  const { server } = createQuizServer({ directory, hostKey: 'network-test-key' });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+
+  function client() {
+    const cookies = new Map();
+    return async (path, body) => {
+      const headers = { Cookie: [...cookies.values()].join('; ') };
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      const response = await fetch(origin + '/api/' + path, { method: body === undefined ? 'GET' : 'POST', headers, body: JSON.stringify(body) });
+      const set = response.headers.get('set-cookie');
+      if (set) cookies.set(set.split('=')[0], set.split(';')[0]);
+      return { status: response.status, ...(await response.json()) };
+    };
+  }
+  const host = client();
+  const a = client();
+  const b = client();
+  const c = client();
+  await host('host/login', { key: 'network-test-key' });
+  const { code } = await host('host/rooms', {});
+  const query = '?room=' + code;
+  const hostState = () => host('host/state' + query);
+  const control = (body) => host('host/network' + query, body);
+  assert.equal((await control({ action: 'open', round: 0 })).status, 200);
+  assert.equal((await a('host/state' + query)).status, 401);
+
+  const entries = [
+    [a, 'Ada', { topic: 'cities', method: 'graph', material: 'other' }],
+    [b, 'Bea', { topic: 'cities', method: 'graph', material: 'mobility' }],
+    [c, 'Cam', { topic: 'other', method: 'graph', material: 'other' }],
+  ];
+
+  for (const [phone, nickname, profile] of entries) {
+    const state = await phone('player' + query);
+    assert.equal(state.questions.length, 3);
+    await phone('join' + query, { nickname });
+    assert.equal((await phone('profile' + query, { round: 1, profile })).status, 200);
+  }
+  assert.equal((await a('profile' + query, { round: 1, profile: { topic: 'cities' } })).status, 400);
+  const setup = await hostState();
+  assert.equal(setup.submitted, 3);
+  assert.equal(setup.previews['match-1'].stats.triangles, 1);
+  assert.deepEqual(setup.previews['match-2'].graph.edges, [[0, 1]]);
+  assert.equal(setup.previews['match-2'].stats.isolates, 1);
+  assert.equal((await b('player' + query)).profile.material, 'mobility');
+  assert.equal((await b('player' + query)).previews, undefined);
+  assert.equal((await control({ action: 'publish', round: 1, revision: 2, choice: 'match-2' })).status, 409);
+  assert.equal((await control({ action: 'publish', round: 1, revision: setup.revision, choice: 'match-2' })).status, 200);
+  assert.deepEqual((await b('state' + query)).network, { nodeCount: 3, edges: [[0, 1]], source: 'match-2' });
+  assert.equal((await b('profile' + query, { round: 1, profile: entries[1][2] })).status, 409);
+  assert.equal((await control({ action: 'reopen', round: 1 })).status, 200);
+  const reopened = await hostState();
+  assert.equal(reopened.submitted, 3);
+  assert.equal((await control({ action: 'publish', round: 2, revision: reopened.revision, choice: 'fallback' })).status, 200);
+  assert.equal((await c('state' + query)).network.nodeCount, 24);
+});
