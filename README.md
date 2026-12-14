@@ -1,0 +1,38 @@
+# Complexity Quiz
+
+A multiplayer web app for the Fostering Research Synergies workshop. The host opens a room and projects its QR code. Participants join from their phones and can resume in the same browser after a reload or a lost connection.
+
+## Run locally
+
+Requires Node.js 22 or later.
+
+```sh
+npm ci
+npm start
+```
+
+1. On the host laptop, open the **same-network host address** ending in `/host` printed by the server. It uses the laptop’s local IP. For a test with just one laptop, use `http://localhost:3000/host`.
+2. Enter the host key printed in the terminal. Create a room and select **Open projector view**.
+3. Put the projector and phones on a network that permits devices to reach the laptop. Scan the QR or open the link shown under it. A QR created from a localhost URL only works on that same laptop.
+4. Start the ready check, reveal results, and return to the lobby to repeat. The link stays the same for all rounds in a room.
+
+The starter includes one ready check for rehearsing the full flow. Phones see the current phase and their saved selection. The projected results show aggregate counts.
+
+## Host it for phones on different networks
+
+Deploy this repository as a **single Node web service** reachable over HTTPS. Set the build command to `npm ci`, start command to `npm start`, and health-check path to `/health`. The process listens on the platform’s `PORT`. Set these variables on the host:
+
+| Variable | Purpose |
+| --- | --- |
+| `QUIZ_HOST_KEY` | A strong private key for the host console. Locally it defaults to a random key printed at startup. |
+| `PUBLIC_ORIGIN` | The HTTPS origin participants can reach, for example `https://quiz.example.org`. It determines what the QR encodes. If omitted, the app uses the incoming origin. |
+| `QUIZ_DATA_DIR` | A writable directory for session state. Set it to a mounted persistent volume to retain rooms across deployments and instances being replaced. The local default is `data/`. |
+
+Keep a single server instance for this version. Rooms, player identities, and answers are stored in one atomically replaced JSON file, and recent presence is held in memory. Players resume using a room-specific cookie retained by their browser. A different browser or cleared cookies starts a new player identity. Connection failures leave the latest view in place, and the client retries until it can load the current phase.
+
+## Extend the quiz
+
+- `rounds.js` defines the ready check text and choices.
+- `server.js` owns the room state, phase transitions, answers, and projected results. The transition flow is lobby → round → results → lobby. A round number guards against actions from an earlier round.
+- `public/app.js` has the three client views. Polling reloads a snapshot of the current room, so clients can skip directly to the latest phase after a disconnection.
+- `npm test` exercises the HTTP flow with two isolated players, late reconnection, a stale answer, and a server restart.

@@ -1,0 +1,302 @@
+const app = document.querySelector('#app');
+const connection = document.querySelector('#connection');
+const view = document.body.dataset.view;
+const room = (new URLSearchParams(location.search).get('room') || '').toUpperCase();
+const roomQuery = '?room=' + encodeURIComponent(room);
+const playerPage = '/play' + roomQuery;
+const screenPage = '/screen' + roomQuery;
+const roomCode = /^[A-Z2-9]{6}$/;
+let current;
+let renderKey = '';
+let pollTimer;
+let polling = false;
+let reconnectDelay = 1500;
+
+function element(tag, label, props = {}) {
+  const node = document.createElement(tag);
+  node.textContent = label;
+  Object.assign(node, props);
+  return node;
+}
+
+function section(title, text) {
+  const panel = element('section', '', { className: 'panel' });
+  panel.append(element('h1', title));
+  if (text) panel.append(element('p', text, { className: 'lede' }));
+  return panel;
+}
+
+async function api(path, body) {
+  const params = body === undefined ? {} : {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  };
+  const response = await fetch('/api/' + path, { ...params, signal: AbortSignal.timeout(6000) });
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
+  return result;
+}
+
+function form(panel, label, options, buttonText, submit) {
+  const wrapper = element('form', '');
+  const field = element('input', '', { id: 'entry', required: true, ...options });
+  const button = element('button', buttonText);
+  const error = element('p', '', { className: 'feedback', role: 'status' });
+  wrapper.append(element('label', label, { htmlFor: field.id }), field, button, error);
+  wrapper.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    error.textContent = '';
+    try {
+      await submit(field.value);
+    } catch (problem) {
+      error.textContent = problem.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  panel.append(wrapper);
+}
+
+function action(parent, label, callback, minor = false) {
+  const button = element('button', label, { className: minor ? 'secondary' : '' });
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    const feedback = parent.querySelector('.feedback');
+    if (feedback) feedback.textContent = '';
+    try {
+      await callback();
+    } catch (error) {
+      if (feedback) feedback.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  parent.append(button);
+}
+
+function link(label, href) {
+  return element('a', label, { href, className: 'text-link' });
+}
+
+function roomEntry() {
+  const panel = section('Complexity Quiz', 'Join a live room from your phone.');
+  form(panel, 'Room code', {
+    maxLength: 6, pattern: '[A-Za-z2-9]{6}', autoCapitalize: 'characters', spellcheck: false, autocomplete: 'off',
+  }, 'Find room', (code) => {
+    location.href = '/play?room=' + encodeURIComponent(code.toUpperCase());
+  });
+  app.replaceChildren(panel);
+}
+
+function tag(label) {
+  return element('p', label, { className: 'room-tag' });
+}
+
+function counts() {
+  const row = element('div', '', { className: 'counts' });
+  for (const [name, title] of [['joined', 'Joined'], ['online', 'Online'], ['submitted', 'Responses']]) {
+    const item = element('div', '');
+    item.append(element('strong', '0', { id: name }), element('span', title));
+    row.append(item);
+  }
+  return row;
+}
+
+function refreshCounts(state) {
+  for (const field of ['joined', 'online', 'submitted']) {
+    const cell = document.getElementById(field);
+    if (cell) cell.textContent = state[field];
+  }
+}
+
+function renderPlayer(state) {
+  let panel;
+  if (!state.player) {
+    panel = section('Join the quiz', 'Enter a nickname to join room ' + room + '.');
+    form(panel, 'Nickname', { maxLength: 30, autocomplete: 'nickname' }, 'Join room', async (nickname) => {
+      await api('join' + roomQuery, { nickname });
+      await poll();
+    });
+  } else if (state.phase === 'lobby') {
+    panel = section('You’re in, ' + state.player.name + '.', 'Leave this page open. Your next activity will appear here.');
+    panel.append(tag('Room ' + room));
+  } else if (state.phase === 'results') {
+    panel = section('Responses are in', 'Look at the main screen. You’ll stay in the room for the next activity.');
+    panel.append(tag('Room ' + room));
+  } else {
+    panel = section(state.activity.title, state.activity.prompt);
+    const options = element('div', '', { className: 'options' });
+    for (const option of state.activity.options) {
+      action(options, option.label, async () => {
+        await api('answer' + roomQuery, { option: option.id, round: state.round });
+        await poll();
+      }, true);
+      options.lastChild.dataset.option = option.id;
+    }
+    options.append(element('p', '', { className: 'feedback', role: 'status' }));
+    panel.append(options, element('p', '', { id: 'answer-status', role: 'status' }), tag('Room ' + room));
+  }
+  app.replaceChildren(panel);
+}
+
+function refreshAnswer(state) {
+  for (const button of app.querySelectorAll('[data-option]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.option === state.answer));
+  }
+  const status = document.getElementById('answer-status');
+  const label = state.activity?.options.find(({ id }) => id === state.answer)?.label;
+  if (status) {
+    const message = label ? 'Saved · ' + label : 'Choose one option.';
+    if (status.textContent !== message) status.textContent = message;
+  }
+}
+
+function renderScreen(state) {
+  const layout = element('div', '', { className: 'screen-grid' });
+  const headings = {
+    lobby: ['Complexity Quiz', 'Scan the QR code to join on your phone.'],
+    round: [state.activity?.title, state.activity?.prompt],
+    results: ['Ready check results', 'Responses from the room'],
+  };
+  const panel = section(...headings[state.phase]);
+  panel.classList.add('screen-copy');
+  panel.append(tag('Room ' + room), counts());
+  if (state.phase === 'results') {
+    const summary = element('ul', '', { className: 'results' });
+    for (const option of state.activity.options) {
+      const row = element('li', '');
+      const quantity = state.results[option.id];
+      const meter = element('progress', '', { max: Math.max(state.submitted, 1), value: quantity });
+      meter.setAttribute('aria-label', option.label);
+      row.append(element('span', option.label), meter, element('strong', String(quantity)));
+      summary.append(row);
+    }
+    panel.append(summary);
+  }
+  const joinPanel = element('aside', '', { className: 'qr-card' });
+  joinPanel.append(
+    element('img', '', { src: '/api/qr' + roomQuery, alt: 'QR code to join room ' + room, width: 400, height: 400 }),
+    element('strong', 'Join room ' + room),
+    link(new URL(playerPage, location.origin).href, playerPage),
+  );
+  layout.append(panel, joinPanel);
+  app.replaceChildren(layout);
+}
+
+function renderHost(state) {
+  const explanation = {
+    lobby: 'Open the projector view and let everyone join. Start when the room is ready.',
+    round: 'Responses come in live. Reveal the totals when you’re ready.',
+    results: 'Results are visible on the projector. Return to the lobby to run another round.',
+  };
+  const next = {
+    lobby: ['Start ready check', 'start'], round: ['Reveal results', 'reveal'], results: ['Return to lobby', 'lobby'],
+  };
+  const panel = section('Host controls', explanation[state.phase]);
+  panel.append(tag('Room ' + room), counts());
+  const controls = element('div', '', { className: 'controls' });
+  controls.append(element('a', 'Open projector view', { href: screenPage, target: '_blank', rel: 'noopener', className: 'text-link' }));
+  action(controls, next[state.phase][0], async () => {
+    await api('host/phase' + roomQuery, { action: next[state.phase][1], round: state.round });
+    await poll();
+  });
+  controls.append(link('All rooms', '/host'), element('p', '', { className: 'feedback', role: 'status' }));
+  panel.append(controls);
+  app.replaceChildren(panel);
+}
+
+async function hostGate() {
+  try {
+    const { rooms } = await api('host/rooms');
+    if (room && roomCode.test(room)) {
+      await poll();
+      return;
+    }
+    const panel = section('Complexity Quiz', 'Create a room for the workshop or reopen a rehearsal.');
+    action(panel, 'Create room', async () => {
+      const { code } = await api('host/rooms', {});
+      location.href = '/host?room=' + code;
+    });
+    if (rooms.length) {
+      const list = element('ul', '', { className: 'rooms' });
+      for (const code of rooms) {
+        const item = element('li', '');
+        item.append(link('Room ' + code, '/host?room=' + code));
+        list.append(item);
+      }
+      panel.append(list);
+    }
+    panel.append(element('p', '', { className: 'feedback', role: 'status' }));
+    app.replaceChildren(panel);
+  } catch (error) {
+    if (error.status !== 401) throw error;
+    const panel = section('Host access', 'Enter the host key to manage rooms.');
+    form(panel, 'Host key', { type: 'password', autocomplete: 'current-password' }, 'Unlock', async (key) => {
+      await api('host/login', { key });
+      await hostGate();
+    });
+    app.replaceChildren(panel);
+  }
+}
+
+function updateConnection(text, type) {
+  if (connection.textContent !== text) connection.textContent = text;
+  connection.dataset.status = type;
+}
+
+async function poll() {
+  clearTimeout(pollTimer);
+  if (polling) return;
+  polling = true;
+  try {
+    const state = await api((view === 'play' ? 'player' : 'state') + roomQuery);
+    const key = [state.phase, state.round, Boolean(state.player)].join('/');
+    if (key !== renderKey) {
+      if (view === 'play') renderPlayer(state);
+      if (view === 'screen') renderScreen(state);
+      if (view === 'host') renderHost(state);
+      renderKey = key;
+    }
+    current = state;
+    refreshCounts(state);
+    if (view === 'play') refreshAnswer(state);
+    reconnectDelay = 1500;
+    updateConnection('Live', 'live');
+  } catch (error) {
+    if (error.status === 404) {
+      const panel = section('Room unavailable', error.message);
+      panel.append(link(view === 'host' ? 'All rooms' : 'Enter a room code', view === 'host' ? '/host' : '/play'));
+      app.replaceChildren(panel);
+      updateConnection('', '');
+      polling = false;
+      return;
+    }
+    updateConnection('Reconnecting…', 'reconnecting');
+    reconnectDelay = Math.min(reconnectDelay * 2, 6500);
+  } finally {
+    polling = false;
+  }
+  pollTimer = setTimeout(poll, reconnectDelay);
+}
+
+function resume() {
+  if (current || roomCode.test(room)) void poll();
+}
+
+window.addEventListener('online', resume);
+window.addEventListener('pageshow', (event) => { if (event.persisted) resume(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && current) resume(); });
+
+if (view === 'host') {
+  hostGate().catch((error) => app.replaceChildren(section('Host unavailable', error.message)));
+} else if (roomCode.test(room)) {
+  void poll();
+} else if (view === 'play') {
+  roomEntry();
+} else {
+  const panel = section('Complexity Quiz', 'Open the host console to create a room and show its QR code.');
+  panel.append(link('Host console', '/host'), link('Join a room', '/play'));
+  app.replaceChildren(panel);
+}

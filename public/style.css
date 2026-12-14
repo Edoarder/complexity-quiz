@@ -1,0 +1,63 @@
+:root {
+  color-scheme: dark;
+  --canvas: #181637;
+  --surface: #242046;
+  --line: #494568;
+  --ink: #f7f5ff;
+  --muted: #c9c4df;
+  --lime: #c6ff6a;
+  --amber: #ffcd7a;
+  font: 16px system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; min-height: 100dvh; color: var(--ink); background: var(--canvas); }
+.masthead {
+  max-width: 90rem; margin: auto; padding: 1.15rem clamp(1.15rem, 5vw, 4rem);
+  display: flex; align-items: center; justify-content: space-between; gap: .8rem;
+  border-bottom: 1px solid var(--line); min-height: 4.5rem;
+}
+.brand { display: flex; align-items: center; gap: .7rem; font-size: .94rem; font-weight: 650; }
+#connection { margin: 0; color: var(--lime); font-size: .9rem; }
+#connection[data-status="reconnecting"] { color: var(--amber); }
+main { max-width: 90rem; margin: auto; padding: clamp(2rem, 7vw, 5.5rem) clamp(1.15rem, 5vw, 4rem); }
+.panel { max-width: 43rem; }
+body[data-view="play"] main { max-width: 36rem; }
+h1 { margin: 0; font-size: clamp(2.5rem, 7vw, 5rem); line-height: .96; letter-spacing: -.06em; text-wrap: balance; overflow-wrap: anywhere; }
+body[data-view="play"] h1 { font-size: clamp(2.5rem, 9vw, 4rem); }
+.lede { color: var(--muted); font-size: clamp(1rem, 1.8vw, 1.35rem); line-height: 1.5; max-width: 33rem; margin: 1.35rem 0 1.75rem; }
+.room-tag { display: table; margin: 1.25rem 0; padding: .5rem .76rem; border: 1px solid var(--line); border-radius: .4rem; font: 650 1rem ui-monospace, monospace; color: var(--lime); }
+.screen-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(16rem, 1fr); align-items: center; gap: clamp(1.5rem, 5vw, 5rem); }
+.screen-copy h1 { font-size: clamp(3rem, 8.6vw, 8.5rem); }
+.qr-card { border-radius: 1.25rem; padding: clamp(1rem, 3vw, 2rem); background: #fff; color: #181637; text-align: center; }
+.qr-card img { display: block; width: min(100%, 28rem); height: auto; margin: auto; }
+.qr-card strong { display: block; font-size: clamp(1.1rem, 2vw, 1.65rem); margin: .25rem 0 .45rem; }
+.qr-card .text-link { color: #302763; margin: 0; font-size: .94rem; overflow-wrap: anywhere; }
+.counts { display: grid; grid-template-columns: repeat(3, minmax(0, 7rem)); gap: .7rem; margin: 1.75rem 0; }
+.counts div { border-top: 1px solid var(--line); padding-top: .65rem; }
+.counts strong { display: block; font-size: clamp(1.7rem, 3.8vw, 3.1rem); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.counts span { color: var(--muted); font-size: .93rem; }
+form, .options { display: grid; gap: .8rem; max-width: 29rem; }
+label { font-weight: 650; }
+input, button { font: inherit; border-radius: .55rem; min-height: 3.15rem; padding: .72rem 1rem; }
+input { width: 100%; color: var(--ink); background: var(--surface); border: 1px solid var(--line); }
+button { cursor: pointer; color: var(--canvas); background: var(--lime); border: 1px solid transparent; font-weight: 700; }
+button:disabled { opacity: .6; cursor: wait; }
+.secondary { color: var(--ink); background: var(--surface); border-color: var(--line); text-align: left; }
+.secondary[aria-pressed="true"] { border-color: var(--lime); color: var(--lime); }
+.text-link { display: inline-block; color: var(--lime); margin: 0 1rem .75rem 0; text-underline-offset: .22em; }
+:is(button, input, a):focus-visible { outline: 2px solid var(--lime); outline-offset: 4px; }
+.qr-card a:focus-visible { outline-color: #302763; }
+.feedback { color: var(--amber); margin: 0; }
+.feedback:empty { display: none; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; }
+.controls .text-link { margin: 0; }
+.controls .feedback { flex-basis: 100%; }
+.rooms, .results { list-style: none; padding: 0; }
+.results li { display: grid; grid-template-columns: minmax(5rem, 10rem) 1fr 2rem; align-items: center; gap: .65rem; margin: .75rem 0; }
+progress { accent-color: var(--lime); width: 100%; height: 1rem; }
+#answer-status { min-height: 1.3rem; color: var(--muted); }
+@media (max-width: 680px) {
+  .screen-grid { grid-template-columns: 1fr; }
+  .qr-card { max-width: 23rem; }
+  .masthead { align-items: flex-start; }
+}

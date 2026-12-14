@@ -1,0 +1,252 @@
+import http from 'node:http';
+import { randomBytes, randomInt, createHmac, timingSafeEqual } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import QRCode from 'qrcode';
+import { readyCheck } from './rounds.js';
+
+const publicDirectory = fileURLToPath(new URL('./public/', import.meta.url));
+const assets = new Map([
+  ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
+]);
+const pages = new Map([['/', 'screen'], ['/screen', 'screen'], ['/play', 'play'], ['/host', 'host']]);
+const aliveFor = 15_000;
+const codePattern = /^[A-Z2-9]{6}$/;
+const roomAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function sameSecret(a, b) {
+  const x = Buffer.from(a ?? '');
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+function cookie(req, name) {
+  return req.headers.cookie?.split('; ').find((value) => value.startsWith(name + '='))?.slice(name.length + 1);
+}
+
+function setCookie(res, name, value, secure) {
+  res.setHeader('Set-Cookie', name + '=' + value + '; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax' + (secure ? '; Secure' : ''));
+}
+
+function reply(res, status, body, type = 'application/json; charset=utf-8') {
+  res.writeHead(status, { 'Content-Type': type });
+  res.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
+}
+
+function fail(status, message) {
+  throw Object.assign(new Error(message), { status });
+}
+
+async function bodyOf(req) {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
+    fail(415, 'Expected JSON.');
+  }
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (Buffer.byteLength(body) > 4096) fail(413, 'Request is too large.');
+  }
+  let data;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    fail(400, 'Invalid JSON.');
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) fail(400, 'Invalid request.');
+  return data;
+}
+
+function readRooms(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw error;
+  }
+}
+
+export function createQuizServer({
+  directory = process.env.QUIZ_DATA_DIR || 'data',
+  hostKey = process.env.QUIZ_HOST_KEY || randomBytes(9).toString('base64url'),
+  publicOrigin = process.env.PUBLIC_ORIGIN,
+} = {}) {
+  const dataDirectory = resolve(directory);
+  mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
+  const stateFile = join(dataDirectory, 'rooms.json');
+  let rooms = readRooms(stateFile);
+  const presence = new Map();
+  const hostSession = createHmac('sha256', hostKey).update('complexity-quiz-host-v1').digest('hex');
+  const originOverride = publicOrigin ? new URL(publicOrigin).origin : undefined;
+  const page = readFileSync(join(publicDirectory, 'index.html'), 'utf8');
+  const assetContents = new Map([...assets].map(([url, [file, type]]) => [url, [readFileSync(join(publicDirectory, file)), type]]));
+
+  function saveRoom(room) {
+    const next = { ...rooms, [room.code]: room };
+    writeFileSync(stateFile + '.tmp', JSON.stringify(next), { mode: 0o600 });
+    renameSync(stateFile + '.tmp', stateFile);
+    rooms = next;
+  }
+
+  function newRoom() {
+    let code;
+    do {
+      code = Array.from({ length: 6 }, () => roomAlphabet[randomInt(roomAlphabet.length)]).join('');
+    } while (rooms[code]);
+    const room = { code, phase: 'lobby', round: 0, players: {}, answers: {} };
+    saveRoom(room);
+    return room;
+  }
+
+  function getRoom(code) {
+    if (!codePattern.test(code) || !rooms[code]) fail(404, 'Room not found. Check the code or scan the QR again.');
+    return rooms[code];
+  }
+
+  function publicState(room) {
+    const players = Object.values(room.players);
+    const now = Date.now();
+    const counts = Object.fromEntries(readyCheck.options.map(({ id }) => [id, 0]));
+    for (const answer of Object.values(room.answers)) counts[answer]++;
+    return {
+      code: room.code,
+      phase: room.phase,
+      round: room.round,
+      joined: players.length,
+      online: players.filter(({ id }) => now - (presence.get(id) ?? 0) < aliveFor).length,
+      submitted: Object.keys(room.answers).length,
+      activity: room.phase === 'lobby' ? null : readyCheck,
+      results: room.phase === 'results' ? counts : null,
+    };
+  }
+
+  function identity(req, res, room, secure) {
+    const name = 'quiz_player_' + room.code;
+    const existing = cookie(req, name);
+    if (/^[a-f0-9]{40}$/.test(existing ?? '')) return existing;
+    const id = randomBytes(20).toString('hex');
+    setCookie(res, name, id, secure);
+    return id;
+  }
+
+  function requireHost(req) {
+    if (!sameSecret(cookie(req, 'quiz_host'), hostSession)) fail(401, 'Enter the host key to continue.');
+  }
+
+  async function handle(req, res) {
+    const scheme = req.socket.encrypted || req.headers['x-forwarded-proto']?.split(',')[0].trim() === 'https' ? 'https' : 'http';
+    const origin = originOverride ?? new URL(scheme + '://' + req.headers.host).origin;
+    const secure = origin.startsWith('https:');
+    const url = new URL(req.url, 'http://quiz.local');
+    const method = req.method;
+    const path = url.pathname;
+    const code = (url.searchParams.get('room') ?? '').toUpperCase();
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+
+    if (method === 'GET' && pages.has(path)) {
+      return reply(res, 200, page.replace('VIEW_NAME', pages.get(path)), 'text/html; charset=utf-8');
+    }
+    if (method === 'GET' && assetContents.has(path)) {
+      const [contents, type] = assetContents.get(path);
+      return reply(res, 200, contents, type);
+    }
+    if (method === 'GET' && path === '/health') return reply(res, 200, { ok: true });
+
+    if (method === 'POST' && req.headers.origin && req.headers.origin !== origin) {
+      fail(403, 'Open the quiz directly to continue.');
+    }
+    if (method === 'POST' && path === '/api/host/login') {
+      const { key } = await bodyOf(req);
+      if (typeof key !== 'string' || !sameSecret(key, hostKey)) fail(401, 'Incorrect host key.');
+      setCookie(res, 'quiz_host', hostSession, secure);
+      return reply(res, 200, { ok: true });
+    }
+    if (path === '/api/host/rooms') {
+      requireHost(req);
+      if (method === 'GET') return reply(res, 200, { rooms: Object.keys(rooms).reverse() });
+      if (method === 'POST') return reply(res, 201, { code: newRoom().code });
+    }
+
+    if (method === 'GET' && path === '/api/state') return reply(res, 200, publicState(getRoom(code)));
+    if (method === 'GET' && path === '/api/qr') {
+      getRoom(code);
+      const target = new URL('/play?room=' + code, origin);
+      const image = await QRCode.toString(target.href, { type: 'svg', margin: 4, errorCorrectionLevel: 'M' });
+      return reply(res, 200, image, 'image/svg+xml');
+    }
+    if (method === 'GET' && path === '/api/player') {
+      const room = getRoom(code);
+      const id = identity(req, res, room, secure);
+      const player = room.players[id];
+      if (player) presence.set(id, Date.now());
+      return reply(res, 200, { ...publicState(room), player: player ? { name: player.name } : null, answer: room.answers[id] ?? null });
+    }
+    if (method === 'POST' && path === '/api/join') {
+      const { nickname } = await bodyOf(req);
+      const room = getRoom(code);
+      const id = identity(req, res, room, secure);
+      const name = typeof nickname === 'string' ? nickname.trim() : '';
+      if (!room.players[id]) {
+        if (name.length < 1 || name.length > 30 || /[\x00-\x1f\x7f]/.test(name)) {
+          fail(400, 'Use a nickname of 1–30 characters.');
+        }
+        if (Object.keys(room.players).length >= 300) fail(409, 'This room is full.');
+        saveRoom({ ...room, players: { ...room.players, [id]: { id, name } } });
+      }
+      presence.set(id, Date.now());
+      return reply(res, 200, { ok: true });
+    }
+    if (method === 'POST' && path === '/api/answer') {
+      const { option, round } = await bodyOf(req);
+      const room = getRoom(code);
+      const id = cookie(req, 'quiz_player_' + code);
+      if (!/^[a-f0-9]{40}$/.test(id ?? '') || !room.players[id]) fail(401, 'Join the room before answering.');
+      if (room.phase !== 'round' || room.round !== round) fail(409, 'This round has ended.');
+      if (!readyCheck.options.some(({ id: value }) => value === option)) fail(400, 'Choose one of the options.');
+      saveRoom({ ...room, answers: { ...room.answers, [id]: option } });
+      presence.set(id, Date.now());
+      return reply(res, 200, { ok: true });
+    }
+    if (method === 'POST' && path === '/api/host/phase') {
+      requireHost(req);
+      const { action, round } = await bodyOf(req);
+      const room = getRoom(code);
+      if (room.round !== round) fail(409, 'The room has moved on. Try again.');
+      const transitions = { lobby: 'start', round: 'reveal', results: 'lobby' };
+      if (transitions[room.phase] !== action) fail(409, 'The room has moved on. Try again.');
+      if (action === 'start') saveRoom({ ...room, phase: 'round', round: room.round + 1, answers: {} });
+      if (action === 'reveal') saveRoom({ ...room, phase: 'results' });
+      if (action === 'lobby') saveRoom({ ...room, phase: 'lobby', answers: {} });
+      return reply(res, 200, { ok: true });
+    }
+    fail(404, 'Page not found.');
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((error) => {
+      if (!error.status) console.error(error);
+      if (!res.headersSent) reply(res, error.status ?? 500, { error: error.status ? error.message : 'Something went wrong.' });
+    });
+  });
+  return { server, hostKey };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  const { server, hostKey } = createQuizServer();
+  const port = Number(process.env.PORT ?? 3000);
+  server.listen(port, '0.0.0.0', () => {
+    console.log('Host: http://localhost:' + port + '/host');
+    if (!process.env.QUIZ_HOST_KEY) console.log('Host key: ' + hostKey);
+    for (const address of Object.values(networkInterfaces()).flat()) {
+      if (address.family === 'IPv4' && !address.internal) {
+        console.log('Same-network host and QR: http://' + address.address + ':' + port + '/host');
+      }
+    }
+  });
+}
