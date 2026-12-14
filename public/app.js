@@ -1,4 +1,5 @@
 import { networkDiagram } from './graph.js';
+import { estimateChart, formatEstimate, formatExact, formatGap } from './estimate.js';
 
 const app = document.querySelector('#app');
 const connection = document.querySelector('#connection');
@@ -150,6 +151,50 @@ function renderProfile(state) {
   return panel;
 }
 
+function renderEstimateVote(state) {
+  const { question, number, total } = state.estimation;
+  const panel = section(question.title, question.prompt);
+  const wrapper = element('form', '', { className: 'profile-form' });
+  for (const field of question.fields) {
+    const input = element('input', '', {
+      id: field.id, name: field.id, type: 'text', required: true,
+      inputMode: field.decimal ? 'decimal' : 'numeric', autocomplete: 'off', maxLength: 16,
+      value: state.estimate?.[field.id] ?? '',
+    });
+    wrapper.append(element('label', field.label, { htmlFor: input.id }), input);
+  }
+  const button = element('button', state.estimate ? 'Update estimate' : 'Submit estimate');
+  const message = 'Estimate saved. You can update it until the host reveals the result.';
+  const status = element('p', state.estimate ? message : '', { className: 'feedback', role: 'status' });
+  wrapper.append(button, status);
+  wrapper.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const values = {};
+    for (const [id, entry] of new FormData(wrapper)) {
+      const typed = entry.trim().replace(',', '.');
+      if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(typed)) {
+        status.textContent = 'Enter a number in every field.';
+        return;
+      }
+      values[id] = Number(typed);
+    }
+    button.disabled = true;
+    try {
+      await api('estimate' + roomQuery, { round: state.round, values });
+      status.textContent = message;
+      button.textContent = 'Update estimate';
+      await poll();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  panel.prepend(tag('Question ' + number + ' / ' + total));
+  panel.append(wrapper);
+  return panel;
+}
+
 function renderPlayer(state) {
   let panel;
   if (!state.player) {
@@ -165,6 +210,13 @@ function renderPlayer(state) {
     panel = renderProfile(state);
   } else if (state.phase === 'network') {
     panel = section('Network revealed', 'Look at the main screen. Stay in the room for the quiz.');
+    panel.append(tag('Room ' + room));
+  } else if (state.phase === 'estimate') {
+    panel = renderEstimateVote(state);
+  } else if (state.phase === 'estimate-result' || state.phase === 'estimate-summary') {
+    const done = state.phase === 'estimate-summary';
+    panel = section(done ? 'Quiz complete' : 'Time to reveal', done
+      ? 'See how the room did on the main screen.' : 'Look at the main screen for the distribution and the exact answer.');
     panel.append(tag('Room ' + room));
   } else if (state.phase === 'results') {
     panel = section('Responses are in', 'Look at the main screen. You’ll stay in the room for the next activity.');
@@ -203,13 +255,94 @@ const networkChoices = {
   fallback: ['Backup network', 'Fixed sample graph'],
 };
 
+function networkChart(graph, focus) {
+  const chart = element('div', '', { className: 'network-chart' });
+  chart.append(networkDiagram(graph, focus));
+  return chart;
+}
+
+function estimationSummary(results) {
+  const table = element('table', '', { className: 'estimate-summary' });
+  const head = element('thead', '');
+  const headings = element('tr', '');
+  for (const label of ['Property', 'Exact', 'Room mean', 'Mean vs exact', 'Responses']) {
+    headings.append(element('th', label, { scope: 'col' }));
+  }
+  head.append(headings);
+  const body = element('tbody', '');
+  for (const { count, fields } of results) {
+    for (const item of fields) {
+      const row = element('tr', '');
+      row.append(
+        element('th', item.label, { scope: 'row' }),
+        element('td', formatExact(item.exact)),
+        element('td', formatEstimate(item.mean)),
+        element('td', formatGap(item.difference)),
+        element('td', String(count)),
+      );
+      body.append(row);
+    }
+  }
+  table.append(head, body);
+  const scroll = element('div', '', { className: 'estimate-table-wrap' });
+  scroll.append(table);
+  return scroll;
+}
+
+function estimationScreen(state) {
+  const { question, number, total, reveal, focus, summary } = state.estimation;
+  const panel = section(summary ? 'How close did we get?' : question.title,
+    summary ? 'Room estimates on the frozen network' : question.prompt);
+  panel.classList.add('network-stage', 'estimation-stage');
+  if (summary) {
+    panel.append(estimationSummary(summary));
+    return panel;
+  }
+
+  panel.prepend(tag('Question ' + number + ' / ' + total));
+  const layout = element('div', '', { className: reveal ? 'estimate-layout has-reveal' : 'estimate-layout' });
+  layout.append(networkChart(state.network, focus));
+  const readings = element('div', '', { className: 'estimate-readings' });
+  if (reveal) {
+    readings.append(element('p', reveal.count
+      ? 'Distribution of estimates · ' + reveal.count + (reveal.count === 1 ? ' response' : ' responses')
+      : 'No estimates submitted.', { className: 'estimate-response-label' }));
+    for (const result of reveal.fields) {
+      const block = element('section', '', { className: 'estimate-result' });
+      block.append(element('h2', result.label));
+      const measures = element('dl', '', { className: 'estimate-measures' });
+      for (const [label, value, style] of [
+        ['Exact value', formatExact(result.exact), 'exact'],
+        ['Room mean', formatEstimate(result.mean), 'mean'],
+        ['Mean vs exact', formatGap(result.difference), 'gap'],
+      ]) {
+        const item = element('div', '', { className: 'estimate-measure-' + style });
+        item.append(element('dt', label), element('dd', value));
+        measures.append(item);
+      }
+      block.append(measures);
+      if (result.distribution.length) block.append(estimateChart(result));
+      readings.append(block);
+    }
+    layout.append(readings);
+  } else {
+    const tally = element('p', '', { className: 'estimate-tally' });
+    tally.append(element('strong', String(state.submitted), { id: 'submitted' }), element('span', ' estimates submitted'));
+    panel.append(tally);
+  }
+  panel.append(layout, link('Join room ' + room, playerPage));
+  return panel;
+}
+
 function renderScreen(state) {
+  if (state.estimation) {
+    app.replaceChildren(estimationScreen(state));
+    return;
+  }
   if (state.phase === 'network') {
     const panel = section('The Fostering network', networkChoices[state.network.source][1]);
     panel.classList.add('network-stage');
-    const chart = element('div', '', { className: 'network-chart' });
-    chart.append(networkDiagram(state.network));
-    panel.append(chart, link('Join room ' + room, playerPage));
+    panel.append(networkChart(state.network), link('Join room ' + room, playerPage));
     app.replaceChildren(panel);
     return;
   }
@@ -283,7 +416,10 @@ function renderHost(state) {
     round: 'Responses come in live. Reveal the totals when you’re ready.',
     results: 'Results are visible on the projector. Return to the lobby to run another round.',
     'network-setup': 'Compare the live previews, then choose which network to freeze and project. Only submitted profiles are included. “Other” does not create links.',
-    network: 'The selected network is frozen on the projector. Players can stay in the room.',
+    network: 'The selected network is frozen. Start the quiz when the room can see it.',
+    estimate: 'Estimates are open. Check the response count before revealing.',
+    'estimate-result': 'The projector shows the distribution, the exact answer and the room’s mean.',
+    'estimate-summary': 'The projector shows the results for all five questions.',
 
   };
   const next = {
@@ -293,12 +429,29 @@ function renderHost(state) {
   panel.append(tag('Room ' + room), counts());
   const controls = element('div', '', { className: 'controls' });
   controls.append(element('a', 'Open projector view', { href: screenPage, target: '_blank', rel: 'noopener', className: 'text-link' }));
+  const estimateAction = {
+    network: ['Start estimation quiz', 'start'],
+    estimate: ['Reveal estimates', 'reveal'],
+    'estimate-result': [state.estimation?.number === state.estimation?.total ? 'Show summary' : 'Next question', 'next'],
+    'estimate-summary': ['Return to network', 'back'],
+  }[state.phase];
+  if (state.estimation && !state.estimation.summary) {
+    panel.append(element('p', 'Question ' + state.estimation.number + ' / ' + state.estimation.total
+      + ' · ' + state.estimation.question.title, { className: 'lede' }));
+  }
+  if (estimateAction) {
+    const [label, command] = estimateAction;
+    action(controls, label, async () => {
+      await api('host/estimation' + roomQuery, { action: command, round: state.round });
+      await poll();
+    });
+  }
   if (state.phase === 'lobby' || state.phase === 'network') {
     const opening = state.phase === 'lobby';
     action(controls, opening ? 'Open research questions' : 'Reopen research questions', async () => {
       await api('host/network' + roomQuery, { action: opening ? 'open' : 'reopen', round: state.round });
       await poll();
-    });
+    }, !opening);
   }
   if (next[state.phase]) {
     const [label, command] = next[state.phase];

@@ -23,7 +23,14 @@ npm start
 3. Choose **Show network** to freeze the selected graph on the projector. A newer submission invalidates an older preview selection. To revisit the choice, select **Reopen research questions**. Existing submissions are retained.
 4. Only submitted profiles create vertices in the live network. “Other” never counts as a match. The backup graph uses fictional anonymous vertices. Late arrivals can still join the room after the graph has been frozen.
 
-The pre-existing ready check is available from the lobby. The five estimation questions will be a separate stage.
+## Run the collective estimation quiz
+
+1. After showing the frozen network, choose **Start estimation quiz** in the host console.
+2. Players submit one number on each phone. In question four they submit both maximum degree and mean degree. Players can revise their estimates until the host chooses **Reveal estimates**. A reload resumes the current question and restores the player's saved vote.
+3. The projector keeps the graph visible. Each reveal shows the distribution, the exact value and the room mean's signed deviation from that value. Use **Next question** and then **Show summary** for the recap.
+4. Links count once, components include isolated nodes, and mean degree includes every node. The diameter applies to the highlighted largest component. If two components tie in size, the component containing the earliest node in the frozen graph is highlighted.
+
+The pre-existing ready check is available from the lobby.
 
 Research option labels are maintained in `network.js`. They were informed by the FRS Parma audience, including research at [City Science Laboratory](https://physycom.github.io/team/), [CREF](https://www.cref.it/en/news-en/economic-complexity-and-matrix-factorization-inferring-hidden-capabilities-in-municipal-production-networks/), [Groningen](https://www.rug.nl/research/department-of-sociology/research/research-themes/statistical-methods-analysis-social-networks?lang=en) and the [Statistical Physics and Complex Systems community in Parma](https://www.fisicastatistica.unipr.it/conf/PARMA2026/welcome_E.php). Participants choose their own profiles.
 
@@ -42,6 +49,7 @@ Keep a single server instance for this version. Rooms, player identities, and an
 ## Extend the quiz
 
 - `rounds.js` defines the ready check text and choices.
+- `estimation.js` defines the five questions, accepted answers, and anonymous vote aggregation.
 - `network.js` defines the research questions, matching rules, backup topology, and preview metrics.
 - `server.js` owns the room state, phase transitions, answers, and projected results. The transition flow is lobby → round → results → lobby. A round number guards against actions from an earlier round.
 - `public/app.js` has the three client views. Polling reloads a snapshot of the current room, so clients can skip directly to the latest phase after a disconnection.

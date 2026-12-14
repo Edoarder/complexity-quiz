@@ -64,7 +64,7 @@ export const fallbackGraph = {
   ],
 };
 
-export function describeGraph({ nodeCount, edges }) {
+function graphData({ nodeCount, edges }) {
   const adjacent = Array.from({ length: nodeCount }, () => new Set());
   for (const [a, b] of edges) {
     adjacent[a].add(b);
@@ -84,9 +84,13 @@ export function describeGraph({ nodeCount, edges }) {
         queue.push(neighbor);
       }
     }
-    components.push(queue.length);
+    components.push(queue);
   }
 
+  return { adjacent, components };
+}
+
+function graphSummary({ nodeCount, edges }, { adjacent, components }) {
   let triangles = 0;
   for (const [a, b] of edges) {
     for (const c of adjacent[b]) {
@@ -94,14 +98,47 @@ export function describeGraph({ nodeCount, edges }) {
     }
   }
 
+  const sizes = components.map((component) => component.length);
   return {
     nodes: nodeCount,
     links: edges.length,
     density: nodeCount > 1 ? 2 * edges.length / (nodeCount * (nodeCount - 1)) : 0,
     components: components.length,
-    largest: Math.max(0, ...components),
-    isolates: components.filter((size) => size === 1).length,
+    largest: Math.max(0, ...sizes),
+    isolates: sizes.filter((size) => size === 1).length,
     triangles,
+  };
+}
+
+export function describeGraph(graph) {
+  return graphSummary(graph, graphData(graph));
+}
+
+export function measureNetwork(graph) {
+  const data = graphData(graph);
+  const component = data.components.reduce((largest, group) =>
+    group.length > largest.length ? group : largest, []);
+  let diameter = 0;
+  for (const start of component) {
+    const distance = new Map([[start, 0]]);
+    const queue = [start];
+    for (const node of queue) {
+      for (const neighbor of data.adjacent[node]) {
+        if (distance.has(neighbor)) continue;
+        const steps = distance.get(node) + 1;
+        distance.set(neighbor, steps);
+        queue.push(neighbor);
+        diameter = Math.max(diameter, steps);
+      }
+    }
+  }
+
+  return {
+    ...graphSummary(graph, data),
+    'max-degree': Math.max(0, ...data.adjacent.map((neighbors) => neighbors.size)),
+    'mean-degree': graph.nodeCount ? 2 * graph.edges.length / graph.nodeCount : 0,
+    diameter,
+    component,
   };
 }
 

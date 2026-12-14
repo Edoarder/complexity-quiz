@@ -88,7 +88,7 @@ test('a participant resumes after leaving, a round transition, and a restart', a
   assert.equal(invalidOrigin.status, 403);
 });
 
-test('the organizer compares, freezes and replaces a network while replies remain private', async (t) => {
+test('a frozen network carries a private setup through all five collective estimation rounds', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'complexity-network-test-'));
   const { server } = createQuizServer({ directory, hostKey: 'network-test-key' });
   server.listen(0, '127.0.0.1');
@@ -151,4 +151,58 @@ test('the organizer compares, freezes and replaces a network while replies remai
   assert.equal(reopened.submitted, 3);
   assert.equal((await control({ action: 'publish', round: 2, revision: reopened.revision, choice: 'fallback' })).status, 200);
   assert.equal((await c('state' + query)).network.nodeCount, 24);
+
+  const estimateHost = (action, round) => host('host/estimation' + query, { action, round });
+  const vote = (phone, round, values) => phone('estimate' + query, { round, values });
+  assert.equal((await a('host/estimation' + query, { action: 'start', round: 2 })).status, 401);
+  assert.equal((await estimateHost('start', 2)).status, 200);
+  assert.equal((await vote(a, 3, { links: 0.5 })).status, 400);
+  assert.equal((await vote(a, 3, { links: 29 })).status, 200);
+  assert.equal((await vote(a, 3, { links: 30 })).status, 200);
+  assert.equal((await vote(b, 3, { links: 34 })).status, 200);
+  const open = await c('state' + query);
+  assert.equal(open.submitted, 2);
+  assert.equal(open.estimation.reveal, null);
+  assert.equal(open.estimation.exact, undefined);
+  assert.equal((await a('player' + query)).estimate.links, 30);
+  assert.equal((await c('player' + query)).estimate, null);
+
+  assert.equal((await estimateHost('reveal', 3)).status, 200);
+  const links = (await c('state' + query)).estimation.reveal;
+  assert.equal(links.count, 2);
+  assert.deepEqual(links.fields[0], {
+    label: 'Links', decimal: false, exact: 33, mean: 32, difference: -1,
+    distribution: [[30, 1], [34, 1]],
+  });
+  assert.equal((await vote(a, 3, { links: 31 })).status, 409);
+  assert.equal((await estimateHost('next', 3)).status, 200);
+  assert.equal((await vote(a, 3, { links: 31 })).status, 409);
+  assert.equal((await estimateHost('reveal', 4)).status, 200);
+  const triangles = (await c('state' + query)).estimation.reveal;
+  assert.equal(triangles.fields[0].exact, 8);
+  assert.equal(triangles.fields[0].mean, null);
+  assert.equal((await estimateHost('next', 4)).status, 200);
+  assert.equal((await vote(b, 5, { components: 2 })).status, 200);
+  assert.equal((await estimateHost('reveal', 5)).status, 200);
+  assert.equal((await c('state' + query)).estimation.reveal.fields[0].exact, 3);
+  assert.equal((await estimateHost('next', 5)).status, 200);
+  assert.equal((await vote(a, 6, { 'max-degree': 4 })).status, 400);
+  assert.equal((await vote(a, 6, { 'max-degree': 4, 'mean-degree': 2.5 })).status, 200);
+  assert.equal((await estimateHost('reveal', 6)).status, 200);
+  const degrees = (await c('state' + query)).estimation.reveal;
+  assert.deepEqual(degrees.fields.map((field) => field.exact), [4, 2.75]);
+  assert.equal((await estimateHost('next', 6)).status, 200);
+  const diameter = (await c('state' + query)).estimation;
+  assert.equal(diameter.focus.length, 18);
+  assert.equal(diameter.reveal, null);
+  assert.equal((await vote(b, 7, { diameter: 9 })).status, 200);
+  assert.equal((await estimateHost('reveal', 7)).status, 200);
+  assert.equal((await estimateHost('next', 7)).status, 200);
+  const summary = await c('state' + query);
+  assert.equal(summary.phase, 'estimate-summary');
+  assert.equal(summary.estimation.summary.length, 5);
+  assert.equal(summary.estimation.summary[4].fields[0].exact, 10);
+  assert.deepEqual(summary.network, (await b('state' + query)).network);
+  assert.equal((await estimateHost('back', 7)).status, 200);
+  assert.equal((await c('state' + query)).phase, 'network');
 });

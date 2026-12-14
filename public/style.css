@@ -95,3 +95,36 @@ select:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
 @media (max-width: 870px) {
   .network-previews { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
 }
+
+.estimation-stage h1 { font-size: clamp(2.15rem, 4.4vw, 4.35rem); }
+.estimation-stage .room-tag { margin: 0 0 .65rem; }
+.estimate-layout.has-reveal { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(20rem, 1fr); gap: 1.2rem; align-items: start; }
+.estimate-layout.has-reveal .network-chart { margin-top: 0; }
+.estimate-tally { color: var(--muted); margin: .5rem 0; }
+.estimate-tally strong { color: var(--lime); }
+.estimate-readings { display: grid; gap: .65rem; }
+.estimate-response-label { margin: 0; color: var(--muted); }
+.estimate-result { background: var(--surface); border-radius: .65rem; padding: .8rem 1rem; }
+.estimate-result h2 { margin: 0 0 .55rem; font-size: 1.05rem; }
+.estimate-measures { display: grid; margin: 0; gap: .6rem; grid-template-columns: repeat(3, 1fr); }
+.estimate-measures dt { font-size: .85rem; color: var(--muted); }
+.estimate-measures dd { font-size: clamp(1.05rem, 2vw, 1.8rem); margin: .12rem 0 0; font-weight: 700; }
+.estimate-measure-exact dd { color: var(--lime); }
+.estimate-measure-mean dd { color: #dec8ff; }
+.estimate-chart { width: 100%; max-height: 8.5rem; display: block; margin-top: .35rem; }
+.estimate-bar { fill: #777296; }
+.estimate-axis { stroke: #8e89ad; }
+.estimate-exact { stroke: var(--lime); stroke-width: 2; }
+.estimate-mean { stroke: #dec8ff; stroke-width: 2; stroke-dasharray: 4 3; }
+.estimate-exact-point { fill: var(--lime); }
+.estimate-mean-point { fill: #dec8ff; }
+.estimate-axis-label { fill: var(--muted); font-size: 10px; }
+.graph-dimmed { opacity: .14; }
+.estimate-table-wrap { overflow-x: auto; margin: 1.4rem 0; }
+.estimate-summary { width: 100%; border-collapse: collapse; text-align: left; }
+.estimate-summary :is(th, td) { border-bottom: 1px solid var(--line); padding: .8rem; }
+.estimate-summary thead { color: var(--muted); }
+.estimate-summary td:nth-child(2) { color: var(--lime); }
+@media (max-width: 750px) {
+  .estimate-layout.has-reveal { grid-template-columns: 1fr; }
+}

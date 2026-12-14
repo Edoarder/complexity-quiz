@@ -3,7 +3,7 @@ const width = 720;
 const height = 400;
 const palette = ['#c6ff6a', '#c4afff', '#72e1db', '#ffbfa2'];
 
-function svgNode(tag, attributes) {
+export function svgNode(tag, attributes) {
   const node = document.createElementNS(svgNamespace, tag);
   for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
   return node;
@@ -66,21 +66,30 @@ function placeNodes(graph) {
   return positions;
 }
 
-export function networkDiagram(graph) {
+export function networkDiagram(graph, focus = []) {
   const svg = svgNode('svg', {
     viewBox: '0 0 ' + width + ' ' + height,
     role: 'img',
     'aria-label': 'Undirected network diagram',
   });
   const points = placeNodes(graph);
+  const highlighted = new Set(focus);
+  if (highlighted.size) svg.setAttribute('aria-label', 'Undirected network diagram with the largest component highlighted');
   const lines = svgNode('g', { class: 'graph-edges' });
   const nodes = svgNode('g', { class: 'graph-nodes' });
   for (const [a, b] of graph.edges) {
-    lines.append(svgNode('line', { x1: points[a].x, y1: points[a].y, x2: points[b].x, y2: points[b].y }));
+    lines.append(svgNode('line', {
+      x1: points[a].x, y1: points[a].y, x2: points[b].x, y2: points[b].y,
+      class: highlighted.size && !highlighted.has(a) ? 'graph-dimmed' : '',
+    }));
   }
-  for (const point of points) {
-    nodes.append(svgNode('circle', { cx: point.x, cy: point.y, r: point.radius, fill: point.color }));
-  }
+  points.forEach((point, index) => {
+    nodes.append(svgNode('circle', {
+      cx: point.x, cy: point.y, r: point.radius,
+      fill: highlighted.has(index) ? palette[0] : point.color,
+      class: highlighted.size && !highlighted.has(index) ? 'graph-dimmed' : '',
+    }));
+  });
   svg.append(lines, nodes);
   return svg;
 }

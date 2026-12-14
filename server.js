@@ -6,11 +6,13 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { readyCheck } from './rounds.js';
-import { networkQuestions, validProfile, networkPreviews } from './network.js';
+import { networkQuestions, validProfile, networkPreviews, measureNetwork } from './network.js';
+import { estimateQuestions, validEstimates, revealEstimates } from './estimation.js';
 
 const publicDirectory = fileURLToPath(new URL('./public/', import.meta.url));
 const assets = new Map([
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+  ['/estimate.js', ['estimate.js', 'text/javascript; charset=utf-8']],
   ['/graph.js', ['graph.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
@@ -122,19 +124,29 @@ export function createQuizServer({
     const counts = Object.fromEntries(readyCheck.options.map(({ id }) => [id, 0]));
     for (const answer of Object.values(room.answers)) counts[answer]++;
     const collecting = room.phase === 'network-setup';
+    const estimating = ['estimate', 'estimate-result', 'estimate-summary'].includes(room.phase);
+    const quiz = estimating ? room.estimation : null;
     return {
       code: room.code,
       phase: room.phase,
       round: room.round,
       joined: players.length,
       online: players.filter(({ id }) => now - (presence.get(id) ?? 0) < aliveFor).length,
-      submitted: Object.keys(collecting ? room.networkProfiles : room.answers).length,
+      submitted: Object.keys(quiz?.votes ?? (collecting ? room.networkProfiles : room.answers)).length,
       activity: ['round', 'results'].includes(room.phase) ? readyCheck : null,
       ...(collecting ? { questions: networkQuestions } : {}),
-      ...(room.phase === 'network' ? { network: {
+      ...(room.phase === 'network' || estimating ? { network: {
         source: room.network.source, nodeCount: room.network.nodeCount, edges: room.network.edges,
       } } : {}),
       results: room.phase === 'results' ? counts : null,
+      ...(quiz ? { estimation: {
+        number: quiz.index + 1,
+        total: estimateQuestions.length,
+        question: estimateQuestions[quiz.index],
+        focus: estimateQuestions[quiz.index].fields[0].id === 'diameter' ? quiz.exact.component : [],
+        reveal: room.phase === 'estimate-result' ? quiz.results[quiz.index] : null,
+        summary: room.phase === 'estimate-summary' ? quiz.results : null,
+      } } : {}),
     };
   }
 
@@ -214,6 +226,7 @@ export function createQuizServer({
         player: player ? { name: player.name } : null,
         answer: room.answers[id] ?? null,
         profile: room.networkProfiles?.[id] ?? null,
+        estimate: room.phase === 'estimate' ? room.estimation.votes[id] ?? null : null,
       });
     }
     if (method === 'POST' && path === '/api/join') {
@@ -273,8 +286,52 @@ export function createQuizServer({
           },
         });
       } else if (action === 'reopen' && room.phase === 'network') {
-        const { network, ...setup } = room;
+        const { network, estimation, ...setup } = room;
         saveRoom({ ...setup, phase: 'network-setup', round: round + 1 });
+      } else {
+        fail(409, 'The room has moved on. Try again.');
+      }
+      return reply(res, 200, { ok: true });
+    }
+    if (method === 'POST' && path === '/api/estimate') {
+      const { round, values } = await bodyOf(req);
+      const room = getRoom(code);
+      const id = cookie(req, 'quiz_player_' + code);
+      if (!/^[a-f0-9]{40}$/.test(id ?? '') || !room.players[id]) fail(401, 'Join the room before answering.');
+      if (room.phase !== 'estimate' || room.round !== round) fail(409, 'This question has closed.');
+      const quiz = room.estimation;
+      if (!validEstimates(estimateQuestions[quiz.index], values, room.network.nodeCount)) {
+        fail(400, 'Enter a possible non-negative number for each field. Only mean degree accepts decimals.');
+      }
+      saveRoom({ ...room, estimation: { ...quiz, votes: { ...quiz.votes, [id]: values } } });
+      presence.set(id, Date.now());
+      return reply(res, 200, { ok: true });
+    }
+    if (method === 'POST' && path === '/api/host/estimation') {
+      requireHost(req);
+      const { action, round } = await bodyOf(req);
+      const room = getRoom(code);
+      if (room.round !== round) fail(409, 'The room has moved on. Try again.');
+      const quiz = room.estimation;
+      if (action === 'start' && room.phase === 'network') {
+        saveRoom({
+          ...room,
+          phase: 'estimate',
+          round: round + 1,
+          estimation: { index: 0, exact: measureNetwork(room.network), votes: {}, results: [] },
+        });
+      } else if (action === 'reveal' && room.phase === 'estimate') {
+        const result = revealEstimates(estimateQuestions[quiz.index], quiz.votes, quiz.exact);
+        saveRoom({ ...room, phase: 'estimate-result', estimation: { ...quiz, results: [...quiz.results, result] } });
+      } else if (action === 'next' && room.phase === 'estimate-result') {
+        const finished = quiz.index + 1 === estimateQuestions.length;
+        if (finished) saveRoom({ ...room, phase: 'estimate-summary' });
+        else saveRoom({
+          ...room, phase: 'estimate', round: round + 1,
+          estimation: { ...quiz, index: quiz.index + 1, votes: {} },
+        });
+      } else if (action === 'back' && room.phase === 'estimate-summary') {
+        saveRoom({ ...room, phase: 'network' });
       } else {
         fail(409, 'The room has moved on. Try again.');
       }
