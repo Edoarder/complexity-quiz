@@ -21,7 +21,7 @@ npm start
 1. From the host console select **Open research questions**. Each phone picks one answer per question about a single project, then submits all three together.
 2. The host sees the number of submitted profiles and three private previews. Compare the graphs with at least one match, at least two matches, and the fixed 24-node backup. Each preview includes links, density, components, largest component, isolates, and triangles.
 3. Choose **Show network** to freeze the selected graph on the projector. A newer submission invalidates an older preview selection. To revisit the choice, select **Reopen research questions**. Existing submissions are retained.
-4. Only submitted profiles create vertices in the live network. “Other / no single answer” never counts as a match. The backup graph uses fictional anonymous vertices. Late arrivals can still join the room after the graph has been frozen.
+4. Only submitted profiles create vertices in the live network. “Other” never counts as a match. The backup graph uses fictional anonymous vertices. Late arrivals can still join the room after the graph has been frozen.
 
 The pre-existing ready check is available from the lobby. The five estimation questions will be a separate stage.
 

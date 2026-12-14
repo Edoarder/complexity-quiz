@@ -1,4 +1,4 @@
-const other = ['other', 'Other / no single answer'];
+const other = ['other', 'Other'];
 
 function question(id, label, options) {
   return { id, label, options: [...options, other].map(([id, label]) => ({ id, label })) };
