@@ -12,7 +12,7 @@ import {
   bridgeSummary, bridgePlayerState, ideaLimit,
 } from './bridges.js';
 import { startSpread, encounterProblem, spreadEncounter, spreadState, spreadPlayer } from './spread.js';
-import { estimateQuestions, validEstimates, revealEstimates } from './estimation.js';
+import { estimateQuestions, estimateError, revealEstimates } from './estimation.js';
 
 const publicDirectory = fileURLToPath(new URL('./public/', import.meta.url));
 const assets = new Map([
@@ -435,9 +435,8 @@ export function createQuizServer({
       if (!/^[a-f0-9]{40}$/.test(id ?? '') || !room.players[id]) fail(401, 'Join the room before answering.');
       if (room.phase !== 'estimate' || room.round !== round) fail(409, 'This question has closed.');
       const quiz = room.estimation;
-      if (!validEstimates(estimateQuestions[quiz.index], values, room.network.nodeCount)) {
-        fail(400, 'Enter a possible non-negative number for each field. Only mean degree accepts decimals.');
-      }
+      const error = estimateError(estimateQuestions[quiz.index], values);
+      if (error) fail(400, error);
       saveRoom({ ...room, estimation: { ...quiz, votes: { ...quiz.votes, [id]: values } } });
       presence.set(id, Date.now());
       return reply(res, 200, { ok: true });

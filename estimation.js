@@ -28,20 +28,20 @@ export const estimateQuestions = [
   },
 ];
 
-export function validEstimates(question, values, n) {
-  if (!values || typeof values !== 'object' || Array.isArray(values)) return false;
-  const limits = {
-    links: n * (n - 1) / 2,
-    triangles: n * (n - 1) * (n - 2) / 6,
-    components: n,
-    'max-degree': n - 1,
-    'mean-degree': n - 1,
-    diameter: n - 1,
-  };
-  return Object.keys(values).length === question.fields.length && question.fields.every(({ id, decimal }) => {
+export function estimateError(question, values) {
+  if (!values || typeof values !== 'object' || Array.isArray(values)
+    || Object.keys(values).length !== question.fields.length) {
+    return 'Enter an estimate for each field.';
+  }
+  for (const { id, label, decimal } of question.fields) {
     const number = values[id];
-    return Number.isFinite(number) && number >= 0 && number <= limits[id] && (decimal || Number.isInteger(number));
-  });
+    if (!Number.isFinite(number) || number < 0 || number > Number.MAX_SAFE_INTEGER
+      || (!decimal && !Number.isInteger(number))) {
+      return decimal ? label + ' needs a non-negative number.'
+        : label + ' needs a non-negative whole number.';
+    }
+  }
+  return null;
 }
 
 export function revealEstimates(question, votes, exact) {

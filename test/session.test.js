@@ -163,8 +163,12 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   const vote = (phone, round, values) => phone('estimate' + query, { round, values });
   assert.equal((await a('host/estimation' + query, { action: 'start', round: 2 })).status, 401);
   assert.equal((await estimateHost('start', 2)).status, 200);
-  assert.equal((await vote(a, 3, { links: 0.5 })).status, 400);
-  assert.equal((await vote(a, 3, { links: 29 })).status, 200);
+  const fractionalLinks = await vote(a, 3, { links: 0.5 });
+  assert.equal(fractionalLinks.status, 400);
+  assert.equal(fractionalLinks.error, 'Links needs a non-negative whole number.');
+  assert.equal((await vote(a, 3, { links: 300 })).status, 200);
+  assert.equal((await hostState()).submitted, 1);
+  assert.equal((await a('player' + query)).estimate.links, 300);
   assert.equal((await vote(a, 3, { links: 30 })).status, 200);
   assert.equal((await vote(b, 3, { links: 34 })).status, 200);
   const open = await c('state' + query);
