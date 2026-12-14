@@ -73,6 +73,7 @@ export function networkDiagram(graph, focus = []) {
     'aria-label': 'Undirected network diagram',
   });
   const points = placeNodes(graph);
+  if (graph.colors) svg.setAttribute('aria-label', 'Network diagram showing Pizza Model, Laplaciano and neutral players');
   const highlighted = new Set(focus);
   if (highlighted.size) svg.setAttribute('aria-label', 'Undirected network diagram with the largest component highlighted');
   const lines = svgNode('g', { class: 'graph-edges' });
@@ -92,7 +93,8 @@ export function networkDiagram(graph, focus = []) {
     nodes.append(svgNode('circle', {
       cx: point.x, cy: point.y, r: point.radius,
       fill: highlighted.has(index) ? palette[0] : point.color,
-      class: highlighted.size && !highlighted.has(index) ? 'graph-dimmed' : '',
+      class: graph.colors ? 'graph-faction-' + graph.colors[index]
+        : highlighted.size && !highlighted.has(index) ? 'graph-dimmed' : '',
     }));
   });
   svg.append(lines, nodes);

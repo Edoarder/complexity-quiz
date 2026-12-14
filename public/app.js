@@ -14,6 +14,7 @@ let renderKey = '';
 let pollTimer;
 let polling = false;
 let reconnectDelay = 1500;
+let spreadDraft = '';
 
 function element(tag, label, props = {}) {
   const node = document.createElement(tag);
@@ -262,6 +263,63 @@ function renderBridgePlayer(state) {
   return panel;
 }
 
+const factions = { blue: 'Pizza Model', red: 'Laplaciano', neutral: 'Neutral' };
+
+function renderSpreadPlayer(state) {
+  const active = state.phase === 'spread';
+  const player = state.spreadPlayer;
+  if (!player) return section('Pizza Model vs Laplaciano', 'You can follow the game on the main screen.');
+  const panel = section(active ? 'Pizza Model vs Laplaciano' : 'The final result', active
+    ? 'Ask a neighbour for their code in person. Both of you will see the outcome.'
+    : (state.spread.winner === 'tie' ? 'The two ideas drew.' : factions[state.spread.winner] + ' wins.'));
+
+  panel.append(element('p', factions[player.color], { className: 'faction-label faction-' + player.color }));
+  if (player.last) {
+    const { last } = player;
+    const percent = Math.round(100 * last.support.blue / (last.support.blue + last.support.red));
+    const previous = element('section', '', { className: 'bridge-pair', role: 'status' });
+    previous.append(
+      element('h2', 'Encounter with ' + last.name),
+      element('p', last.changed ? 'You switched to ' + factions[last.winner] + '.'
+        : 'You kept your colour. Both players are now ' + factions[last.winner] + '.'),
+      element('p', 'Local odds · ' + percent + '% Pizza Model · ' + (100 - percent) + '% Laplaciano'),
+    );
+    panel.append(previous);
+  }
+  if (!active) return panel;
+
+  panel.append(tag('Your code · ' + player.code), element('p', '', { id: 'spread-timing', className: 'bridge-clock' }));
+  const canPlaySomeone = player.neighbours.some((neighbour) => !neighbour.played && neighbour.color !== player.color);
+  if (player.color === 'neutral') {
+    panel.append(element('p', 'Share your code when a coloured neighbour approaches you.'));
+  } else if (canPlaySomeone) {
+    form(panel, 'Neighbour’s code', {
+      maxLength: 3, pattern: '[0-9]{3}', inputMode: 'numeric', autocomplete: 'off', value: spreadDraft,
+    }, 'Play encounter', async (partner) => {
+      await api('spread' + roomQuery, { round: state.round, partner });
+      spreadDraft = '';
+      await poll();
+    });
+    panel.querySelector('#entry').addEventListener('input', (event) => { spreadDraft = event.target.value; });
+  } else {
+    panel.append(element('p', 'You have no new encounters available right now.'));
+  }
+
+  if (player.neighbours.length) {
+    const heading = element('h2', 'Your neighbours', { className: 'spread-neighbours-title' });
+    const list = element('ul', '', { className: 'spread-neighbours' });
+    for (const neighbour of player.neighbours) {
+      const row = element('li', '');
+      row.append(element('span', neighbour.name), element('span', factions[neighbour.color] + (neighbour.played ? ' · played' : ''), {
+        className: 'faction-' + neighbour.color,
+      }));
+      list.append(row);
+    }
+    panel.append(heading, list);
+  }
+  return panel;
+}
+
 function renderPlayer(state) {
   let panel;
   if (!state.player) {
@@ -278,6 +336,8 @@ function renderPlayer(state) {
   } else if (state.phase === 'network') {
     panel = section('Network revealed', 'Look at the main screen. Stay in the room for the quiz.');
     panel.append(tag('Room ' + room));
+  } else if (state.spread) {
+    panel = renderSpreadPlayer(state);
   } else if (state.bridges) {
     panel = renderBridgePlayer(state);
   } else if (state.phase === 'estimate') {
@@ -447,16 +507,55 @@ function bridgeScreen(state) {
   return panel;
 }
 
+function clockText(seconds) {
+  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+function spreadScreen(state) {
+  const game = state.spread;
+  const title = game.ended ? (game.winner === 'tie' ? 'The two ideas drew' : factions[game.winner] + ' wins')
+    : 'Pizza Model vs Laplaciano';
+  const explanations = {
+    extinction: 'Only one idea remains on the network.',
+    time: 'Time is up. The result is based on current supporters.',
+    host: 'The host ended the game. The result is based on current supporters.',
+  };
+  const panel = section(title, game.ended ? explanations[game.ended]
+    : 'Meet a neighbour. The people around you influence which idea wins the encounter.');
+  panel.classList.add('network-stage', 'spread-stage');
+  const scores = element('div', '', { className: 'bridge-meters spread-meters' });
+  for (const [color, label] of Object.entries(factions)) {
+    bridgeScore(scores, label, game.counts[color]);
+    scores.lastChild.classList.add('faction-' + color);
+  }
+  if (!game.ended) bridgeScore(scores, 'Remaining', clockText(game.seconds), 'spread-timing');
+  bridgeScore(scores, 'Encounters', game.eventCount);
+  panel.append(scores, networkChart(game.graph));
+  return panel;
+}
+
+function refreshSpreadTimer(state) {
+  const clock = document.getElementById('spread-timing');
+  if (state.phase !== 'spread' || !clock) return;
+  const cooldown = state.spreadPlayer?.cooldown ?? 0;
+  const message = clockText(state.spread.seconds) + (cooldown ? ' · Next encounter in ' + cooldown + 's' : '');
+  if (clock.textContent !== message) clock.textContent = message;
+}
+
 function refreshBridgeTimer(state) {
   if (state.phase !== 'bridges') return;
   const clock = document.getElementById('bridge-clock');
   if (!clock) return;
   const seconds = state.bridges.seconds;
-  const stamp = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  const stamp = clockText(seconds);
   if (clock.textContent !== stamp) clock.textContent = stamp;
 }
 
 function renderScreen(state) {
+  if (state.spread) {
+    app.replaceChildren(spreadScreen(state));
+    return;
+  }
   if (state.bridges) {
     app.replaceChildren(bridgeScreen(state));
     return;
@@ -547,14 +646,16 @@ function renderHost(state) {
     'estimate-result': 'The projector shows the distribution, the exact answer and the room’s mean.',
     'estimate-summary': 'The projector shows the results for all five questions.',
     bridges: 'Pairs exchange codes and confirm one shared idea. You can end the game early.',
-    'bridges-result': 'The projector shows how reachability changed. Review the ideas before sharing them with the room.',
-
+    'bridges-result': 'Review and share the ideas, then start the final game when the room is ready.',
+    spread: 'Encounters run in real time on the finished bridge network.',
+    'spread-result': 'The projector shows the final supporter counts.',
   };
   const next = {
     lobby: ['Start ready check', 'start'], round: ['Reveal results', 'reveal'], results: ['Return to lobby', 'lobby'],
   };
   const panel = section('Host controls', explanation[state.phase]);
-  panel.append(tag('Room ' + room), counts());
+  panel.append(tag('Room ' + room));
+  if (!state.bridges && !state.spread) panel.append(counts());
   const controls = element('div', '', { className: 'controls' });
   controls.append(element('a', 'Open projector view', { href: screenPage, target: '_blank', rel: 'noopener', className: 'text-link' }));
   const estimateAction = {
@@ -593,8 +694,31 @@ function renderHost(state) {
       element('span', ' remaining · ' + state.bridges.count + ' confirmed · ' + state.pendingBridges + ' pending'));
     panel.append(tally);
   }
-  if (state.phase === 'bridges-result') {
+  const spreadCommand = {
+    'bridges-result': ['Start Pizza Model vs Laplaciano', 'start'],
+    spread: ['End idea game', 'finish'],
+  }[state.phase];
+  if (spreadCommand) {
+    const [label, command] = spreadCommand;
+    action(controls, label, async () => {
+      await api('host/spread' + roomQuery, { action: command, round: state.round });
+      await poll();
+    });
+  }
+  if (state.spread) {
+    const scores = element('div', '', { className: 'bridge-meters spread-meters' });
+    for (const [color, label] of Object.entries(factions)) {
+      bridgeScore(scores, label, state.spread.counts[color]);
+      scores.lastChild.classList.add('faction-' + color);
+    }
+    if (state.phase === 'spread') bridgeScore(scores, 'Remaining', clockText(state.spread.seconds), 'spread-timing');
+    bridgeScore(scores, 'Encounters', state.spread.eventCount);
+    panel.append(scores);
+  }
+  if (state.phase === 'bridges-result' || state.spread) {
     controls.append(link('Download ideas', '/api/host/bridge-ideas' + roomQuery));
+  }
+  if (state.phase === 'bridges-result') {
     if (state.bridgeIdeas.length) {
       const ideas = element('section', '', { className: 'bridge-ideas' });
       ideas.append(element('h2', 'Shared ideas'));
@@ -678,7 +802,11 @@ async function poll() {
     const bridgeKey = view === 'play'
       ? [state.bridgePlayer?.pair?.id, state.bridgePlayer?.pair?.state]
       : [state.bridges?.count, Boolean(state.bridges?.ideas), state.pendingBridges];
-    const key = [state.phase, state.round, Boolean(state.player), state.revision, ...bridgeKey].join('/');
+    const playerSpread = state.spreadPlayer;
+    const spreadKey = view === 'play'
+      ? [playerSpread?.last?.number, playerSpread?.neighbours.map(({ color }) => color).join(',')]
+      : [state.spread?.eventCount];
+    const key = [state.phase, state.round, Boolean(state.player), state.revision, ...bridgeKey, ...spreadKey].join('/');
     if (key !== renderKey) {
       if (view === 'play') renderPlayer(state);
       if (view === 'screen') renderScreen(state);
@@ -688,6 +816,7 @@ async function poll() {
     current = state;
     refreshCounts(state);
     refreshBridgeTimer(state);
+    refreshSpreadTimer(state);
     if (view === 'play') refreshAnswer(state);
     reconnectDelay = 1500;
     updateConnection('Live', 'live');

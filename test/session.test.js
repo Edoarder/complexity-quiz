@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { createQuizServer } from '../server.js';
+import { encounterProblem, spreadEncounter, spreadState } from '../spread.js';
 
 test('a participant resumes after leaving, a round transition, and a restart', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'complexity-test-'));
@@ -88,7 +89,7 @@ test('a participant resumes after leaving, a round transition, and a restart', a
   assert.equal(invalidOrigin.status, 403);
 });
 
-test('a room completes the five estimates and builds a mutually confirmed research bridge', async (t) => {
+test('a room plays the estimation, bridge and idea games on the same roster', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'complexity-network-test-'));
   const { server } = createQuizServer({ directory, hostKey: 'network-test-key' });
   server.listen(0, '127.0.0.1');
@@ -245,4 +246,65 @@ test('a room completes the five estimates and builds a mutually confirmed resear
   assert.deepEqual((await host('host/bridge-ideas' + query)).ideas, [{ idea, participants: ['Ada', 'Dora'] }]);
   assert.equal((await bridgeHost('hide')).status, 200);
   assert.equal((await c('state' + query)).bridges.ideas, null);
+
+  assert.equal((await a('host/spread' + query, { action: 'start', round: 8 })).status, 401);
+  assert.equal((await host('host/spread' + query, { action: 'start', round: 8 })).status, 200);
+  const started = (await c('state' + query)).spread;
+  assert.deepEqual(started.counts, { blue: 1, red: 1, neutral: 2 });
+  assert.deepEqual(started.graph.bridges, [[0, 3]]);
+  assert.equal(started.graph.colors[1] === 'neutral' || started.graph.colors[3] === 'neutral', false);
+  assert.equal(started.codes, undefined);
+  const ada = (await a('player' + query)).spreadPlayer;
+  const bea = (await b('player' + query)).spreadPlayer;
+  const cam = (await c('player' + query)).spreadPlayer;
+  assert.equal(ada.color, 'neutral');
+  assert.equal(ada.neighbours.length, 2);
+  assert.notEqual(ada.code, bea.code);
+  assert.match(ada.code, /^[1-9][0-9]{2}$/);
+  assert.equal((await a('spread' + query, { round: 9, partner: bea.code })).status, 409);
+  assert.equal((await b('spread' + query, { round: 9, partner: cam.code })).status, 409);
+  assert.equal((await b('spread' + query, { round: 8, partner: ada.code })).status, 409);
+  assert.equal((await b('spread' + query, { round: 9, partner: ada.code })).status, 200);
+  const adaAfter = (await a('player' + query)).spreadPlayer;
+  const beaAfter = (await b('player' + query)).spreadPlayer;
+  assert.equal(adaAfter.color, beaAfter.color);
+  assert.equal(adaAfter.last.winner, beaAfter.last.winner);
+  assert.deepEqual(adaAfter.last.support, { blue: 1, red: 1, neutral: 1 });
+  assert.equal((await b('spread' + query, { round: 9, partner: ada.code })).status, 409);
+  const spread = await c('state' + query);
+  assert.equal(spread.spread.eventCount, 1);
+  assert.equal(spread.spread.counts.neutral, 1);
+  if (spread.phase === 'spread') {
+    assert.equal((await host('host/spread' + query, { action: 'finish', round: 9 })).status, 200);
+  } else {
+    assert.equal(spread.spread.ended, 'extinction');
+  }
+  const outcome = await c('state' + query);
+  assert.equal(outcome.phase, 'spread-result');
+  assert.equal(outcome.spread.winner, adaAfter.color);
+  assert.deepEqual((await host('host/bridge-ideas' + query)).ideas, [{ idea, participants: ['Ada', 'Dora'] }]);
+});
+
+test('local red support can reverse a blue encounter with a neutral node', () => {
+  const game = {
+    roster: ['a', 'b', 'c', 'd', 'e'],
+    baseEdges: [[0, 1], [1, 2], [0, 2], [1, 3], [0, 4]],
+    newEdges: [],
+    adjacent: [[1, 2, 4], [0, 2, 3], [0, 1], [1], [0]],
+    colors: ['blue', 'neutral', 'red', 'red', 'neutral'],
+    cooldowns: [0, 0, 0, 0, 0],
+    encounters: [],
+    deadline: 360_000,
+  };
+  assert.equal(encounterProblem(game, 0, 1, 1000), null);
+  const outcome = spreadEncounter(game, 0, 1, 1000, (total) => {
+    assert.equal(total, 3);
+    return 1;
+  });
+  assert.deepEqual(outcome.encounters[0].support, { blue: 1, red: 2, neutral: 2 });
+  assert.deepEqual(outcome.colors, ['red', 'red', 'red', 'red', 'neutral']);
+  assert.match(encounterProblem(outcome, 0, 4, 1200), /cooldown/);
+  assert.equal(encounterProblem(outcome, 0, 4, 13_000), null);
+  assert.equal(outcome.ended, 'extinction');
+  assert.equal(spreadState(outcome, 1000).winner, 'red');
 });

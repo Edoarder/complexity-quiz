@@ -151,3 +151,22 @@ textarea:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
 .bridge-reveal-layout .bridge-ideas { max-height: 55vh; overflow-y: auto; }
 @media (max-width: 750px) { .bridge-reveal-layout { grid-template-columns: 1fr; } }
 .graph-bridge.graph-bridge-spotlight { stroke: #fff; stroke-width: 4; }
+
+:root {
+  --pizza-blue: #83b9ff;
+  --laplaciano-red: #ff8e97;
+  --neutral-node: #c3bdd5;
+}
+.faction-blue, .spread-meters .faction-blue strong { color: var(--pizza-blue); }
+.faction-red, .spread-meters .faction-red strong { color: var(--laplaciano-red); }
+.faction-neutral, .spread-meters .faction-neutral strong { color: var(--neutral-node); }
+.faction-label { font-size: 1.3rem; font-weight: 750; margin: .55rem 0 1.5rem; }
+.graph-faction-blue { fill: var(--pizza-blue); }
+.graph-faction-red { fill: var(--laplaciano-red); }
+.graph-faction-neutral { fill: var(--neutral-node); }
+.spread-stage h1 { font-size: clamp(2.4rem, 5vw, 4.7rem); }
+.spread-stage .graph-bridge { stroke: #c9c4df; stroke-dasharray: 4 3; stroke-width: 1.8; }
+.spread-neighbours-title { margin: 1.6rem 0 .45rem; font-size: 1.2rem; }
+.spread-neighbours { padding: 0; list-style: none; }
+.spread-neighbours li { display: flex; justify-content: space-between; gap: .75rem; border-top: 1px solid var(--line); padding: .55rem 0; }
+.spread-neighbours li span { overflow-wrap: anywhere; }

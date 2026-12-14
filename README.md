@@ -38,6 +38,13 @@ npm start
 4. The live graph keeps the real links chosen in the quiz. If the quiz used the fictional backup graph, the app rebuilds a real graph with the two-match rule. The roster includes players already in the room when this game opens.
 5. The host can review the confirmed ideas, show or hide them on the projector, and download them as JSON. Ideas are displayed without names on the projector. The host export includes the pair’s nicknames.
 
+## Run Pizza Model vs Laplaciano
+
+1. After Build the Bridges, show or export the research ideas if you like, then choose **Start Pizza Model vs Laplaciano**. The game uses the same players and all confirmed bridges. Two online participants in the same component start with opposing colours. The rest are neutral.
+2. Players with a colour can approach a neighbour with a different colour or a neutral neighbour, ask for their game code and enter it on their phone. Both phones show the outcome as soon as the server processes it. Each pair can play once, with a 12-second cooldown for each participant after an encounter.
+3. For each encounter, the server counts both players and their immediate neighbours once each. It draws among Pizza Model supporters (blue) and Laplaciano supporters (red) in proportion to these counts. Neutrals contribute no votes. Both participants adopt the selected colour, even when the initiator is the one who changes. The seed players follow the same rules as everyone else.
+4. The projector shows colours, supporter counts and time. The game ends after six minutes, when a colour disappears, or when the host ends it. The idea with more current supporters wins. Equal totals are a draw. The bridge ideas remain available for host download.
+
 The pre-existing ready check is available from the lobby.
 
 Research option labels are maintained in `network.js`. They were informed by the FRS Parma audience, including research at [City Science Laboratory](https://physycom.github.io/team/), [CREF](https://www.cref.it/en/news-en/economic-complexity-and-matrix-factorization-inferring-hidden-capabilities-in-municipal-production-networks/), [Groningen](https://www.rug.nl/research/department-of-sociology/research/research-themes/statistical-methods-analysis-social-networks?lang=en) and the [Statistical Physics and Complex Systems community in Parma](https://www.fisicastatistica.unipr.it/conf/PARMA2026/welcome_E.php). Participants choose their own profiles.

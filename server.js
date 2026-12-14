@@ -11,6 +11,7 @@ import {
   startBridges, normalizeBridgeCode, normalizeIdea, bridgeEligibility,
   bridgeSummary, bridgePlayerState, ideaLimit,
 } from './bridges.js';
+import { startSpread, encounterProblem, spreadEncounter, spreadState, spreadPlayer } from './spread.js';
 import { estimateQuestions, validEstimates, revealEstimates } from './estimation.js';
 
 const publicDirectory = fileURLToPath(new URL('./public/', import.meta.url));
@@ -119,6 +120,11 @@ export function createQuizServer({
       saveRoom(completed);
       return completed;
     }
+    if (room.phase === 'spread' && Date.now() >= room.spread.deadline) {
+      const completed = { ...room, phase: 'spread-result', spread: { ...room.spread, ended: 'time' } };
+      saveRoom(completed);
+      return completed;
+    }
     return room;
   }
 
@@ -153,6 +159,7 @@ export function createQuizServer({
         source: room.network.source, nodeCount: room.network.nodeCount, edges: room.network.edges,
       } } : {}),
       results: room.phase === 'results' ? counts : null,
+      ...(room.spread ? { spread: spreadState(room.spread, now) } : {}),
       ...(bridges ? { bridges: {
         ...bridgeCache.get(bridges.links),
         source: bridges.source,
@@ -256,6 +263,7 @@ export function createQuizServer({
         answer: room.answers[id] ?? null,
         profile: room.networkProfiles?.[id] ?? null,
         estimate: room.phase === 'estimate' ? room.estimation.votes[id] ?? null : null,
+        spreadPlayer: room.spread ? spreadPlayer(room.spread, id, room.players, Date.now()) : null,
         bridgePlayer: ['bridges', 'bridges-result'].includes(room.phase)
           ? bridgePlayerState(room.bridges, id, room.players, room.phase === 'bridges') : null,
       });
@@ -327,7 +335,9 @@ export function createQuizServer({
     if (method === 'GET' && path === '/api/host/bridge-ideas') {
       requireHost(req);
       const room = getRoom(code);
-      if (room.phase !== 'bridges-result') fail(409, 'Finish the bridge game before exporting ideas.');
+      if (!['bridges-result', 'spread', 'spread-result'].includes(room.phase)) {
+        fail(409, 'Finish the bridge game before exporting ideas.');
+      }
       const ideas = room.bridges.links.map(({ idea, a, b }) => ({
         idea, participants: [a, b].map((index) => room.players[room.bridges.roster[index]].name),
       }));
@@ -379,6 +389,43 @@ export function createQuizServer({
         fail(400, 'Choose a bridge action.');
       }
       presence.set(id, Date.now());
+      return reply(res, 200, { ok: true });
+    }
+    if (method === 'POST' && path === '/api/host/spread') {
+      requireHost(req);
+      const { action, round } = await bodyOf(req);
+      const room = getRoom(code);
+      if (room.round !== round) fail(409, 'The room has moved on. Try again.');
+      if (action === 'start' && room.phase === 'bridges-result') {
+        const now = Date.now();
+        const online = new Set(room.bridges.roster.filter((id) => now - (presence.get(id) ?? 0) < aliveFor));
+        const game = startSpread(room.bridges, online, now);
+        if (!game) fail(409, 'To start, two players in the same connected component need to be online.');
+        saveRoom({ ...room, phase: 'spread', round: round + 1, spread: game });
+      } else if (action === 'finish' && room.phase === 'spread') {
+        saveRoom({ ...room, phase: 'spread-result', spread: { ...room.spread, ended: 'host' } });
+      } else {
+        fail(409, 'The room has moved on. Try again.');
+      }
+      return reply(res, 200, { ok: true });
+    }
+    if (method === 'POST' && path === '/api/spread') {
+      const { round, partner } = await bodyOf(req);
+      const room = getRoom(code);
+      const id = cookie(req, 'quiz_player_' + code);
+      if (!/^[a-f0-9]{40}$/.test(id ?? '') || !room.players[id]) fail(401, 'Join the room before playing.');
+      if (room.phase !== 'spread' || room.round !== round) fail(409, 'The idea game has ended.');
+      const game = room.spread;
+      const a = game.roster.indexOf(id);
+      if (a < 0) fail(409, 'You joined after the roster was frozen.');
+      const b = typeof partner === 'string' ? game.codes.indexOf(partner.trim()) : -1;
+      const now = Date.now();
+      if (now >= game.deadline) fail(409, 'The idea game has ended.');
+      const problem = encounterProblem(game, a, b, now);
+      if (problem) fail(409, problem);
+      const updated = spreadEncounter(game, a, b, now);
+      saveRoom({ ...room, spread: updated, phase: updated.ended ? 'spread-result' : 'spread' });
+      presence.set(id, now);
       return reply(res, 200, { ok: true });
     }
     if (method === 'POST' && path === '/api/estimate') {
