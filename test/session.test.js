@@ -88,7 +88,7 @@ test('a participant resumes after leaving, a round transition, and a restart', a
   assert.equal(invalidOrigin.status, 403);
 });
 
-test('a frozen network carries a private setup through all five collective estimation rounds', async (t) => {
+test('a room completes the five estimates and builds a mutually confirmed research bridge', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'complexity-network-test-'));
   const { server } = createQuizServer({ directory, hostKey: 'network-test-key' });
   server.listen(0, '127.0.0.1');
@@ -114,6 +114,7 @@ test('a frozen network carries a private setup through all five collective estim
   const a = client();
   const b = client();
   const c = client();
+  const d = client();
   await host('host/login', { key: 'network-test-key' });
   const { code } = await host('host/rooms', {});
   const query = '?room=' + code;
@@ -149,7 +150,12 @@ test('a frozen network carries a private setup through all five collective estim
   assert.equal((await control({ action: 'reopen', round: 1 })).status, 200);
   const reopened = await hostState();
   assert.equal(reopened.submitted, 3);
-  assert.equal((await control({ action: 'publish', round: 2, revision: reopened.revision, choice: 'fallback' })).status, 200);
+  await d('player' + query);
+  await d('join' + query, { nickname: 'Dora' });
+  assert.equal((await d('profile' + query, {
+    round: 2, profile: { topic: 'brain', method: 'theory', material: 'equations' },
+  })).status, 200);
+  assert.equal((await control({ action: 'publish', round: 2, revision: reopened.revision + 1, choice: 'fallback' })).status, 200);
   assert.equal((await c('state' + query)).network.nodeCount, 24);
 
   const estimateHost = (action, round) => host('host/estimation' + query, { action, round });
@@ -203,6 +209,40 @@ test('a frozen network carries a private setup through all five collective estim
   assert.equal(summary.estimation.summary.length, 5);
   assert.equal(summary.estimation.summary[4].fields[0].exact, 10);
   assert.deepEqual(summary.network, (await b('state' + query)).network);
-  assert.equal((await estimateHost('back', 7)).status, 200);
-  assert.equal((await c('state' + query)).phase, 'network');
+  const bridgeHost = (action) => host('host/bridges' + query, { action, round: action === 'start' ? 7 : 8 });
+  const bridge = (phone, action, fields) => phone('bridge' + query, { action, round: 8, ...fields });
+  assert.equal((await bridgeHost('start')).status, 200);
+  const beginning = (await c('state' + query)).bridges;
+  assert.equal(beginning.source, 'participants');
+  assert.equal(beginning.graph.nodeCount, 4);
+  assert.equal(beginning.before, 0);
+  assert.equal(beginning.eligible, 2);
+  const sameTopic = (await b('player' + query)).bridgePlayer.code;
+  const partner = (await d('player' + query)).bridgePlayer.code;
+  assert.equal((await bridge(a, 'propose', { partner: sameTopic, idea: 'Same theme.' })).status, 409);
+  assert.equal((await bridge(a, 'propose', { partner, idea: ' ' })).status, 400);
+  const idea = 'Test how commuter flows affect local information spread.';
+  assert.equal((await bridge(a, 'propose', { partner, idea })).status, 200);
+  const request = (await d('player' + query)).bridgePlayer.pair;
+  assert.equal(request.state, 'incoming');
+  assert.equal(request.idea, idea);
+  assert.equal((await a('player' + query)).bridgePlayer.pair.state, 'outgoing');
+  assert.equal((await c('player' + query)).bridgePlayer.pair, null);
+  assert.equal((await bridge(a, 'confirm', { proposal: request.id })).status, 409);
+  assert.equal((await bridge(c, 'propose', { partner, idea })).status, 409);
+  assert.equal((await bridge(d, 'confirm', { proposal: request.id })).status, 200);
+  assert.equal((await bridge(d, 'confirm', { proposal: request.id })).status, 409);
+  assert.equal((await a('player' + query)).bridgePlayer.pair.state, 'accepted');
+  const played = (await c('state' + query)).bridges;
+  assert.equal(played.after, 2);
+  assert.equal(played.ideas, null);
+  assert.equal((await hostState()).bridgeIdeas[0].idea, idea);
+  assert.equal((await bridgeHost('finish')).status, 200);
+  assert.equal((await bridge(c, 'propose', { partner, idea })).status, 409);
+  assert.equal((await bridgeHost('show')).status, 200);
+  assert.deepEqual((await c('state' + query)).bridges.ideas, [idea]);
+  assert.equal((await c('host/bridge-ideas' + query)).status, 401);
+  assert.deepEqual((await host('host/bridge-ideas' + query)).ideas, [{ idea, participants: ['Ada', 'Dora'] }]);
+  assert.equal((await bridgeHost('hide')).status, 200);
+  assert.equal((await c('state' + query)).bridges.ideas, null);
 });

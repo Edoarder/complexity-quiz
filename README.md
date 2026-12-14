@@ -30,6 +30,14 @@ npm start
 3. The projector keeps the graph visible. Each reveal shows the distribution, the exact value and the room mean's signed deviation from that value. Use **Next question** and then **Show summary** for the recap.
 4. Links count once, components include isolated nodes, and mean degree includes every node. The diameter applies to the highlighted largest component. If two components tie in size, the component containing the earliest node in the frozen graph is highlighted.
 
+## Run Build the Bridges
+
+1. From the quiz summary choose **Start Build the Bridges**. The host can also run it directly after showing a network for rehearsals. The game lasts six minutes, or until the host chooses **End bridge game**.
+2. Players meet someone new, enter their three-digit code, and write a shared research idea in one sentence (up to 160 characters). The other player accepts on their phone. Either participant can cancel a pending request, and only one bridge per person is allowed.
+3. Results show how many pairs went from farther apart to within two links. When the roster has two or more identified topics, the metric includes pairs with two different known topics. Players who selected **Other** can still form links and help connect people as intermediaries. With fewer than two known topics, the metric includes all pairs.
+4. The live graph keeps the real links chosen in the quiz. If the quiz used the fictional backup graph, the app rebuilds a real graph with the two-match rule. The roster includes players already in the room when this game opens.
+5. The host can review the confirmed ideas, show or hide them on the projector, and download them as JSON. Ideas are displayed without names on the projector. The host export includes the pair’s nicknames.
+
 The pre-existing ready check is available from the lobby.
 
 Research option labels are maintained in `network.js`. They were informed by the FRS Parma audience, including research at [City Science Laboratory](https://physycom.github.io/team/), [CREF](https://www.cref.it/en/news-en/economic-complexity-and-matrix-factorization-inferring-hidden-capabilities-in-municipal-production-networks/), [Groningen](https://www.rug.nl/research/department-of-sociology/research/research-themes/statistical-methods-analysis-social-networks?lang=en) and the [Statistical Physics and Complex Systems community in Parma](https://www.fisicastatistica.unipr.it/conf/PARMA2026/welcome_E.php). Participants choose their own profiles.

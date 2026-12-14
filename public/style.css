@@ -128,3 +128,26 @@ select:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
 @media (max-width: 750px) {
   .estimate-layout.has-reveal { grid-template-columns: 1fr; }
 }
+
+textarea {
+  width: 100%; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: .55rem;
+  background: var(--surface); color: var(--ink); font: inherit; resize: vertical;
+}
+textarea:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
+.bridge-clock { color: var(--lime); font-variant-numeric: tabular-nums; min-height: 1.2em; }
+.bridge-pair, .bridge-ideas { background: var(--surface); border-radius: .7rem; padding: 1rem; margin: 1rem 0; }
+.bridge-pair h2, .bridge-ideas h2 { font-size: 1.2rem; margin: 0 0 .6rem; }
+.bridge-idea { overflow-wrap: anywhere; }
+.bridge-stage h1 { font-size: clamp(2.5rem, 5vw, 4.5rem); }
+.bridge-meters { display: flex; flex-wrap: wrap; gap: .75rem 2rem; margin-top: 1rem; }
+.bridge-meters strong { display: block; font-size: clamp(1.25rem, 2.8vw, 2.25rem); color: var(--lime); }
+.bridge-meters span, .bridge-source { color: var(--muted); }
+.graph-bridge { stroke: #ff8cc8; stroke-width: 3.2; }
+.graph-edges:has(.graph-bridge) { opacity: 1; }
+.graph-edges:has(.graph-bridge) line:not(.graph-bridge) { opacity: .43; }
+.bridge-reveal-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, .7fr); gap: 1rem; align-items: start; }
+.bridge-ideas ol { margin: 0; padding-left: 1.25rem; }
+.bridge-ideas li { padding: .45rem .15rem; overflow-wrap: anywhere; }
+.bridge-reveal-layout .bridge-ideas { max-height: 55vh; overflow-y: auto; }
+@media (max-width: 750px) { .bridge-reveal-layout { grid-template-columns: 1fr; } }
+.graph-bridge.graph-bridge-spotlight { stroke: #fff; stroke-width: 4; }

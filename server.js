@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { readyCheck } from './rounds.js';
 import { networkQuestions, validProfile, networkPreviews, measureNetwork } from './network.js';
+import {
+  startBridges, normalizeBridgeCode, normalizeIdea, bridgeEligibility,
+  bridgeSummary, bridgePlayerState, ideaLimit,
+} from './bridges.js';
 import { estimateQuestions, validEstimates, revealEstimates } from './estimation.js';
 
 const publicDirectory = fileURLToPath(new URL('./public/', import.meta.url));
@@ -84,6 +88,7 @@ export function createQuizServer({
   let rooms = readRooms(stateFile);
   const presence = new Map();
   const previewCache = new WeakMap();
+  const bridgeCache = new WeakMap();
   const hostSession = createHmac('sha256', hostKey).update('complexity-quiz-host-v1').digest('hex');
   const originOverride = publicOrigin ? new URL(publicOrigin).origin : undefined;
   const page = readFileSync(join(publicDirectory, 'index.html'), 'utf8');
@@ -108,7 +113,13 @@ export function createQuizServer({
 
   function getRoom(code) {
     if (!codePattern.test(code) || !rooms[code]) fail(404, 'Room not found. Check the code or scan the QR again.');
-    return rooms[code];
+    const room = rooms[code];
+    if (room.phase === 'bridges' && Date.now() >= room.bridges.deadline) {
+      const completed = { ...room, phase: 'bridges-result', bridges: { ...room.bridges, pending: [] } };
+      saveRoom(completed);
+      return completed;
+    }
+    return room;
   }
 
   function previewsFor(room) {
@@ -126,6 +137,9 @@ export function createQuizServer({
     const collecting = room.phase === 'network-setup';
     const estimating = ['estimate', 'estimate-result', 'estimate-summary'].includes(room.phase);
     const quiz = estimating ? room.estimation : null;
+    const buildingBridges = ['bridges', 'bridges-result'].includes(room.phase);
+    const bridges = buildingBridges ? room.bridges : null;
+    if (bridges && !bridgeCache.has(bridges.links)) bridgeCache.set(bridges.links, bridgeSummary(bridges));
     return {
       code: room.code,
       phase: room.phase,
@@ -139,6 +153,14 @@ export function createQuizServer({
         source: room.network.source, nodeCount: room.network.nodeCount, edges: room.network.edges,
       } } : {}),
       results: room.phase === 'results' ? counts : null,
+      ...(bridges ? { bridges: {
+        ...bridgeCache.get(bridges.links),
+        source: bridges.source,
+        crossTopics: bridges.crossTopics,
+        count: bridges.links.length,
+        seconds: Math.max(0, Math.ceil((bridges.deadline - now) / 1000)),
+        ideas: bridges.showIdeas ? bridges.links.map(({ idea }) => idea) : null,
+      } } : {}),
       ...(quiz ? { estimation: {
         number: quiz.index + 1,
         total: estimateQuestions.length,
@@ -207,7 +229,14 @@ export function createQuizServer({
         revision: room.networkRevision,
         previews: previewsFor(room),
       } : {};
-      return reply(res, 200, { ...publicState(room), ...setup });
+      const bridgeSetup = room.phase === 'bridges' || room.phase === 'bridges-result' ? {
+        bridgeIdeas: room.bridges.links.map(({ idea, a, b }) => ({
+          idea,
+          participants: [a, b].map((index) => room.players[room.bridges.roster[index]].name),
+        })),
+        pendingBridges: room.bridges.pending.length,
+      } : {};
+      return reply(res, 200, { ...publicState(room), ...setup, ...bridgeSetup });
     }
     if (method === 'GET' && path === '/api/state') return reply(res, 200, publicState(getRoom(code)));
     if (method === 'GET' && path === '/api/qr') {
@@ -227,6 +256,8 @@ export function createQuizServer({
         answer: room.answers[id] ?? null,
         profile: room.networkProfiles?.[id] ?? null,
         estimate: room.phase === 'estimate' ? room.estimation.votes[id] ?? null : null,
+        bridgePlayer: ['bridges', 'bridges-result'].includes(room.phase)
+          ? bridgePlayerState(room.bridges, id, room.players, room.phase === 'bridges') : null,
       });
     }
     if (method === 'POST' && path === '/api/join') {
@@ -291,6 +322,63 @@ export function createQuizServer({
       } else {
         fail(409, 'The room has moved on. Try again.');
       }
+      return reply(res, 200, { ok: true });
+    }
+    if (method === 'GET' && path === '/api/host/bridge-ideas') {
+      requireHost(req);
+      const room = getRoom(code);
+      if (room.phase !== 'bridges-result') fail(409, 'Finish the bridge game before exporting ideas.');
+      const ideas = room.bridges.links.map(({ idea, a, b }) => ({
+        idea, participants: [a, b].map((index) => room.players[room.bridges.roster[index]].name),
+      }));
+      res.setHeader('Content-Disposition', 'attachment; filename="bridge-ideas-' + code + '.json"');
+      return reply(res, 200, { room: code, ideas });
+    }
+    if (method === 'POST' && path === '/api/host/bridges') {
+      requireHost(req);
+      const { action, round } = await bodyOf(req);
+      const room = getRoom(code);
+      if (room.round !== round) fail(409, 'The room has moved on. Try again.');
+      if (action === 'start' && ['network', 'estimate-summary'].includes(room.phase)) {
+        if (Object.keys(room.players).length < 2) fail(400, 'Wait for at least two people to join the room.');
+        saveRoom({ ...room, phase: 'bridges', round: round + 1, bridges: startBridges(room, Date.now()) });
+      } else if (action === 'finish' && room.phase === 'bridges') {
+        saveRoom({ ...room, phase: 'bridges-result', bridges: { ...room.bridges, pending: [] } });
+      } else if (['show', 'hide'].includes(action) && room.phase === 'bridges-result') {
+        saveRoom({ ...room, bridges: { ...room.bridges, showIdeas: action === 'show' } });
+      } else {
+        fail(409, 'The room has moved on. Try again.');
+      }
+      return reply(res, 200, { ok: true });
+    }
+    if (method === 'POST' && path === '/api/bridge') {
+      const { action, round, partner, idea, proposal } = await bodyOf(req);
+      const room = getRoom(code);
+      const id = cookie(req, 'quiz_player_' + code);
+      if (!/^[a-f0-9]{40}$/.test(id ?? '') || !room.players[id]) fail(401, 'Join the room before building a bridge.');
+      if (room.phase !== 'bridges' || room.round !== round) fail(409, 'The bridge game has closed.');
+      const game = room.bridges;
+      const index = game.roster.indexOf(id);
+      if (index < 0) fail(409, 'You joined after the bridge game started.');
+
+      if (action === 'propose') {
+        const b = normalizeBridgeCode(partner);
+        const sentence = normalizeIdea(idea);
+        if (!sentence) fail(400, 'Write one sentence of up to ' + ideaLimit + ' characters.');
+        const problem = bridgeEligibility(game, index, b);
+        if (problem) fail(409, problem);
+        const pending = [...game.pending, { id: randomBytes(10).toString('hex'), a: index, b, idea: sentence }];
+        saveRoom({ ...room, bridges: { ...game, pending } });
+      } else if (action === 'confirm' || action === 'cancel') {
+        const pair = game.pending.find(({ id, a, b }) => id === proposal && (a === index || b === index));
+        if (!pair || (action === 'confirm' && pair.b !== index)) fail(409, 'This proposal is no longer available.');
+        const pending = game.pending.filter(({ id }) => id !== pair.id);
+        const links = action === 'confirm' ? [...game.links, pair] : game.links;
+        saveRoom({ ...room, bridges: { ...game, pending, links } });
+      } else {
+        fail(400, 'Choose a bridge action.');
+      }
+      presence.set(id, Date.now());
       return reply(res, 200, { ok: true });
     }
     if (method === 'POST' && path === '/api/estimate') {

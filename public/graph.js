@@ -83,6 +83,11 @@ export function networkDiagram(graph, focus = []) {
       class: highlighted.size && !highlighted.has(a) ? 'graph-dimmed' : '',
     }));
   }
+  for (const [index, [a, b]] of (graph.bridges ?? []).entries()) {
+    lines.append(svgNode('line', {
+      x1: points[a].x, y1: points[a].y, x2: points[b].x, y2: points[b].y, class: index === graph.spotlight ? 'graph-bridge graph-bridge-spotlight' : 'graph-bridge',
+    }));
+  }
   points.forEach((point, index) => {
     nodes.append(svgNode('circle', {
       cx: point.x, cy: point.y, r: point.radius,

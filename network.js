@@ -46,7 +46,7 @@ export function linkProfiles(profiles, threshold) {
   for (let a = 0; a < profiles.length; a++) {
     for (let b = a + 1; b < profiles.length; b++) {
       const matches = networkQuestions.filter(({ id }) =>
-        profiles[a][id] !== 'other' && profiles[a][id] === profiles[b][id]).length;
+        profiles[a][id] && profiles[a][id] !== 'other' && profiles[a][id] === profiles[b][id]).length;
       if (matches >= threshold) edges.push([a, b]);
     }
   }

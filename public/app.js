@@ -195,6 +195,73 @@ function renderEstimateVote(state) {
   return panel;
 }
 
+function renderBridgePlayer(state) {
+  const active = state.phase === 'bridges';
+  const player = state.bridgePlayer;
+  if (!player) return section('Build the Bridges', 'You joined after this game started. You can follow the graph on the main screen.');
+  const pair = player.pair;
+  const panel = section(active ? 'Build the Bridges' : 'Bridges complete',
+    active ? 'Meet someone new and write one sentence about what you could research together.' : 'Look at the main screen for the room’s results.');
+  if (active) {
+    panel.append(tag('Your code · ' + player.code), element('p', '', { id: 'bridge-clock', className: 'bridge-clock' }));
+  }
+  if (pair) {
+    const details = element('section', '', { className: 'bridge-pair' });
+    details.append(element('h2', pair.state === 'accepted' ? 'Bridge confirmed' : 'Bridge with ' + pair.partner),
+      element('p', pair.idea, { className: 'bridge-idea' }));
+    if (pair.state === 'accepted') {
+      details.append(element('p', 'Your idea with ' + pair.partner + ' has been saved.'));
+    } else {
+      const controls = element('div', '', { className: 'controls' });
+      const respond = async (command) => {
+        await api('bridge' + roomQuery, { action: command, round: state.round, proposal: pair.id });
+        await poll();
+      };
+      if (pair.state === 'incoming') {
+        action(controls, 'Confirm bridge', () => respond('confirm'));
+        action(controls, 'Decline', () => respond('cancel'), true);
+      } else {
+        details.append(element('p', 'Waiting for ' + pair.partner + ' to confirm on their phone.'));
+        action(controls, 'Cancel request', () => respond('cancel'), true);
+      }
+      controls.append(element('p', '', { className: 'feedback', role: 'status' }));
+      details.append(controls);
+    }
+    panel.append(details);
+  } else if (active) {
+    const wrapper = element('form', '', { className: 'profile-form' });
+    const code = element('input', '', {
+      id: 'bridge-code', required: true, inputMode: 'numeric', pattern: '[0-9]{3}',
+      maxLength: 3, autocomplete: 'off',
+    });
+    const idea = element('textarea', '', { id: 'bridge-idea', required: true, maxLength: 160, rows: 3 });
+    const button = element('button', 'Ask to confirm');
+    const status = element('p', '', { className: 'feedback', role: 'status' });
+    wrapper.append(
+      element('p', state.bridges.crossTopics ? 'Choose someone with a different research topic.' : 'Choose someone you have not linked to yet.'),
+      element('label', 'Other participant’s code', { htmlFor: code.id }), code,
+      element('label', 'What could you investigate together?', { htmlFor: idea.id }), idea,
+      element('small', 'One sentence, up to 160 characters. The host can show it at the end.'),
+      button, status,
+    );
+    wrapper.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      status.textContent = '';
+      try {
+        await api('bridge' + roomQuery, { action: 'propose', round: state.round, partner: code.value, idea: idea.value });
+        await poll();
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    panel.append(wrapper);
+  }
+  return panel;
+}
+
 function renderPlayer(state) {
   let panel;
   if (!state.player) {
@@ -211,6 +278,8 @@ function renderPlayer(state) {
   } else if (state.phase === 'network') {
     panel = section('Network revealed', 'Look at the main screen. Stay in the room for the quiz.');
     panel.append(tag('Room ' + room));
+  } else if (state.bridges) {
+    panel = renderBridgePlayer(state);
   } else if (state.phase === 'estimate') {
     panel = renderEstimateVote(state);
   } else if (state.phase === 'estimate-result' || state.phase === 'estimate-summary') {
@@ -334,7 +403,64 @@ function estimationScreen(state) {
   return panel;
 }
 
+function bridgeScore(parent, label, value, id) {
+  const block = element('div', '');
+  block.append(element('strong', String(value), id ? { id } : {}), element('span', label));
+  parent.append(block);
+}
+
+function bridgeScreen(state) {
+  const active = state.phase === 'bridges';
+  const game = state.bridges;
+  const panel = section(active ? 'Build the Bridges' : 'What changed?',
+    game.crossTopics ? 'Bring people from different research topics within two links of each other.'
+      : 'Bring as many pairs as possible within two links of each other.');
+  panel.classList.add('network-stage', 'bridge-stage');
+  if (game.source === 'participants') panel.append(element('p', 'This graph uses the participants in the room.', { className: 'bridge-source' }));
+  const meters = element('div', '', { className: 'bridge-meters' });
+  if (active) {
+    bridgeScore(meters, 'Remaining', '', 'bridge-clock');
+    bridgeScore(meters, 'Reachable at the start', game.before + ' / ' + game.eligible);
+    bridgeScore(meters, 'New bridges', game.count);
+  } else {
+    bridgeScore(meters, 'Before', game.before + ' / ' + game.eligible);
+    bridgeScore(meters, 'After', game.after + ' / ' + game.eligible);
+    bridgeScore(meters, 'Newly reachable pairs', '+' + (game.after - game.before));
+    bridgeScore(meters, 'New bridges', game.count);
+  }
+  panel.append(meters);
+  const layout = element('div', '', { className: game.ideas?.length ? 'bridge-reveal-layout' : '' });
+  layout.append(networkChart({ ...game.graph, spotlight: !active && game.count ? 0 : null }));
+  if (game.ideas?.length) {
+    const ideas = element('section', '', { className: 'bridge-ideas' });
+    ideas.append(element('h2', 'Ideas from the room'));
+    const list = element('ol', '');
+    for (const idea of game.ideas) list.append(element('li', idea));
+    ideas.append(list);
+    layout.append(ideas);
+  }
+  const caption = !active && game.count
+    ? 'New bridges are pink. The white bridge alone made ' + game.firstBridgeGain
+      + (game.firstBridgeGain === 1 ? ' additional pair reachable.' : ' additional pairs reachable.')
+    : 'New bridges are highlighted in pink.';
+  panel.append(layout, element('p', caption, { className: 'bridge-source' }));
+  return panel;
+}
+
+function refreshBridgeTimer(state) {
+  if (state.phase !== 'bridges') return;
+  const clock = document.getElementById('bridge-clock');
+  if (!clock) return;
+  const seconds = state.bridges.seconds;
+  const stamp = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  if (clock.textContent !== stamp) clock.textContent = stamp;
+}
+
 function renderScreen(state) {
+  if (state.bridges) {
+    app.replaceChildren(bridgeScreen(state));
+    return;
+  }
   if (state.estimation) {
     app.replaceChildren(estimationScreen(state));
     return;
@@ -420,6 +546,8 @@ function renderHost(state) {
     estimate: 'Estimates are open. Check the response count before revealing.',
     'estimate-result': 'The projector shows the distribution, the exact answer and the room’s mean.',
     'estimate-summary': 'The projector shows the results for all five questions.',
+    bridges: 'Pairs exchange codes and confirm one shared idea. You can end the game early.',
+    'bridges-result': 'The projector shows how reachability changed. Review the ideas before sharing them with the room.',
 
   };
   const next = {
@@ -444,7 +572,39 @@ function renderHost(state) {
     action(controls, label, async () => {
       await api('host/estimation' + roomQuery, { action: command, round: state.round });
       await poll();
-    });
+    }, state.phase === 'estimate-summary');
+  }
+  const bridgeActions = {
+    network: [['Start Build the Bridges', 'start']],
+    'estimate-summary': [['Start Build the Bridges', 'start']],
+    bridges: [['End bridge game', 'finish']],
+    'bridges-result': [[state.bridges?.ideas ? 'Hide ideas' : 'Show ideas on projector', state.bridges?.ideas ? 'hide' : 'show']],
+  }[state.phase] ?? [];
+  for (const [label, command] of bridgeActions) {
+    action(controls, label, async () => {
+      await api('host/bridges' + roomQuery, { action: command, round: state.round });
+      await poll();
+    }, state.phase === 'network');
+    if (command === 'show' && !state.bridgeIdeas.length) controls.lastChild.disabled = true;
+  }
+  if (state.phase === 'bridges') {
+    const tally = element('p', '', { className: 'bridge-clock' });
+    tally.append(element('strong', '', { id: 'bridge-clock' }),
+      element('span', ' remaining · ' + state.bridges.count + ' confirmed · ' + state.pendingBridges + ' pending'));
+    panel.append(tally);
+  }
+  if (state.phase === 'bridges-result') {
+    controls.append(link('Download ideas', '/api/host/bridge-ideas' + roomQuery));
+    if (state.bridgeIdeas.length) {
+      const ideas = element('section', '', { className: 'bridge-ideas' });
+      ideas.append(element('h2', 'Shared ideas'));
+      const list = element('ol', '');
+      for (const { idea, participants } of state.bridgeIdeas) {
+        list.append(element('li', idea + ' — ' + participants.join(' & ')));
+      }
+      ideas.append(list);
+      panel.append(ideas);
+    }
   }
   if (state.phase === 'lobby' || state.phase === 'network') {
     const opening = state.phase === 'lobby';
@@ -515,7 +675,10 @@ async function poll() {
   try {
     const endpoint = { play: 'player', host: 'host/state', screen: 'state' }[view];
     const state = await api(endpoint + roomQuery);
-    const key = [state.phase, state.round, Boolean(state.player), state.revision].join('/');
+    const bridgeKey = view === 'play'
+      ? [state.bridgePlayer?.pair?.id, state.bridgePlayer?.pair?.state]
+      : [state.bridges?.count, Boolean(state.bridges?.ideas), state.pendingBridges];
+    const key = [state.phase, state.round, Boolean(state.player), state.revision, ...bridgeKey].join('/');
     if (key !== renderKey) {
       if (view === 'play') renderPlayer(state);
       if (view === 'screen') renderScreen(state);
@@ -524,6 +687,7 @@ async function poll() {
     }
     current = state;
     refreshCounts(state);
+    refreshBridgeTimer(state);
     if (view === 'play') refreshAnswer(state);
     reconnectDelay = 1500;
     updateConnection('Live', 'live');
