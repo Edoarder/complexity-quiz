@@ -15,6 +15,8 @@ let pollTimer;
 let polling = false;
 let reconnectDelay = 1500;
 let spreadDraft = '';
+let lastAnimatedEncounter;
+let encounterOverlay;
 
 function element(tag, label, props = {}) {
   const node = document.createElement(tag);
@@ -334,7 +336,7 @@ function renderPlayer(state) {
   } else if (state.phase === 'network-setup') {
     panel = renderProfile(state);
   } else if (state.phase === 'network') {
-    panel = section('Network revealed', 'Look at the main screen. Stay in the room for the quiz.');
+    panel = section('Network ready', 'Stay in the room for the quiz.');
     panel.append(tag('Room ' + room));
   } else if (state.spread) {
     panel = renderSpreadPlayer(state);
@@ -429,9 +431,9 @@ function estimationScreen(state) {
   }
 
   panel.prepend(tag('Question ' + number + ' / ' + total));
-  const layout = element('div', '', { className: reveal ? 'estimate-layout has-reveal' : 'estimate-layout' });
-  layout.append(networkChart(state.network, focus));
-  const readings = element('div', '', { className: 'estimate-readings' });
+  const layout = element('div', '', { className: reveal && state.network ? 'estimate-layout has-reveal' : 'estimate-layout' });
+  if (state.network) layout.append(networkChart(state.network, focus));
+  const readings = element('div', '', { className: state.network ? 'estimate-readings' : 'estimate-readings estimate-readings-wide' });
   if (reveal) {
     readings.append(element('p', reveal.count
       ? 'Distribution of estimates · ' + reveal.count + (reveal.count === 1 ? ' response' : ' responses')
@@ -565,9 +567,11 @@ function renderScreen(state) {
     return;
   }
   if (state.phase === 'network') {
-    const panel = section('The Fostering network', networkChoices[state.network.source][1]);
+    const panel = section('The Fostering network', state.network
+      ? networkChoices[state.networkSource][1] : 'The network is ready. Get your phones ready for the quiz.');
     panel.classList.add('network-stage');
-    panel.append(networkChart(state.network), link('Join room ' + room, playerPage));
+    if (state.network) panel.append(networkChart(state.network));
+    panel.append(link('Join room ' + room, playerPage));
     app.replaceChildren(panel);
     return;
   }
@@ -622,7 +626,7 @@ function renderNetworkPreviews(panel, state) {
       measures.append(item);
     }
     card.append(measures);
-    action(card, 'Show ' + (choice === 'fallback' ? 'backup network' : 'network · ' + label), async () => {
+    action(card, 'Use ' + (choice === 'fallback' ? 'backup network' : 'network · ' + label), async () => {
       await api('host/network' + roomQuery, {
         action: 'publish', choice, round: state.round, revision: state.revision,
       });
@@ -640,8 +644,8 @@ function renderHost(state) {
     lobby: 'Open the projector view and let everyone join. Start when the room is ready.',
     round: 'Responses come in live. Reveal the totals when you’re ready.',
     results: 'Results are visible on the projector. Return to the lobby to run another round.',
-    'network-setup': 'Compare the live previews, then choose which network to freeze and project. Only submitted profiles are included. “Other” does not create links.',
-    network: 'The selected network is frozen. Start the quiz when the room can see it.',
+    'network-setup': 'Compare the live previews, then choose which network to freeze. Only submitted profiles are included. “Other” does not create links.',
+    network: 'The selected network is frozen. It stays off the projector until you show it.',
     estimate: 'Estimates are open. Check the response count before revealing.',
     'estimate-result': 'The projector shows the distribution, the exact answer and the room’s mean.',
     'estimate-summary': 'The projector shows the results for all five questions.',
@@ -737,6 +741,13 @@ function renderHost(state) {
       await poll();
     }, !opening);
   }
+  if (state.networkVisible !== undefined) {
+    const visible = state.networkVisible;
+    action(controls, visible ? 'Hide network on projector' : 'Show network on projector', async () => {
+      await api('host/network' + roomQuery, { action: visible ? 'hide' : 'show', round: state.round });
+      await poll();
+    }, true);
+  }
   if (next[state.phase]) {
     const [label, command] = next[state.phase];
     action(controls, label, async () => {
@@ -787,6 +798,35 @@ async function hostGate() {
   }
 }
 
+function animateEncounter(state) {
+  const player = state.spreadPlayer;
+  document.body.dataset.spreadColor = player?.color ?? '';
+  const last = player?.last;
+  if (!last || !Number.isFinite(last.age) || last.age > 3500) return;
+
+  const key = room + '/' + state.round + '/' + last.number;
+  if (lastAnimatedEncounter === key) return;
+  lastAnimatedEncounter = key;
+  // A reload during the effect should not replay an encounter already shown on this phone.
+  try {
+    if (sessionStorage.getItem('quiz-encounter') === key) return;
+    sessionStorage.setItem('quiz-encounter', key);
+  } catch {
+    // The animation still runs when the browser restricts session storage.
+  }
+  encounterOverlay?.remove();
+  const overlay = element('div', '', { className: 'encounter-overlay encounter-winner-' + last.winner });
+  overlay.setAttribute('aria-hidden', 'true');
+  overlay.style.setProperty('--encounter-delay', Math.max(0, 750 - last.age) + 'ms');
+  overlay.addEventListener('animationend', (event) => {
+    if (event.animationName !== 'encounter-fade') return;
+    overlay.remove();
+    if (encounterOverlay === overlay) encounterOverlay = null;
+  });
+  document.body.append(overlay);
+  encounterOverlay = overlay;
+}
+
 function updateConnection(text, type) {
   if (connection.textContent !== text) connection.textContent = text;
   connection.dataset.status = type;
@@ -806,7 +846,7 @@ async function poll() {
     const spreadKey = view === 'play'
       ? [playerSpread?.last?.number, playerSpread?.neighbours.map(({ color }) => color).join(',')]
       : [state.spread?.eventCount];
-    const key = [state.phase, state.round, Boolean(state.player), state.revision, ...bridgeKey, ...spreadKey].join('/');
+    const key = [state.phase, state.round, Boolean(state.player), state.revision, state.networkVisible, ...bridgeKey, ...spreadKey].join('/');
     if (key !== renderKey) {
       if (view === 'play') renderPlayer(state);
       if (view === 'screen') renderScreen(state);
@@ -817,8 +857,11 @@ async function poll() {
     refreshCounts(state);
     refreshBridgeTimer(state);
     refreshSpreadTimer(state);
-    if (view === 'play') refreshAnswer(state);
-    reconnectDelay = 1500;
+    if (view === 'play') {
+      refreshAnswer(state);
+      animateEncounter(state);
+    }
+    reconnectDelay = view === 'play' && state.phase === 'spread' ? 600 : 1500;
     updateConnection('Live', 'live');
   } catch (error) {
     if (view === 'host' && error.status === 401) {

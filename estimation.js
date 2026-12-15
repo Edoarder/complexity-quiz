@@ -22,8 +22,8 @@ export const estimateQuestions = [
     fields: [field('max-degree', 'Maximum degree'), field('mean-degree', 'Mean degree', true)],
   },
   {
-    title: 'What is the diameter of the highlighted component?',
-    prompt: 'Find the longest shortest path within the highlighted largest component. Give its length in links.',
+    title: 'What is the diameter of the largest component?',
+    prompt: 'Find the longest shortest path within the largest component. Give its length in links.',
     fields: [field('diameter', 'Diameter')],
   },
 ];

@@ -24,6 +24,7 @@ const assets = new Map([
 ]);
 const pages = new Map([['/', 'screen'], ['/screen', 'screen'], ['/play', 'play'], ['/host', 'host']]);
 const aliveFor = 15_000;
+const graphDisplayPhases = new Set(['network', 'estimate', 'estimate-result']);
 const codePattern = /^[A-Z2-9]{6}$/;
 const roomAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -143,6 +144,8 @@ export function createQuizServer({
     const collecting = room.phase === 'network-setup';
     const estimating = ['estimate', 'estimate-result', 'estimate-summary'].includes(room.phase);
     const quiz = estimating ? room.estimation : null;
+    const canDisplayGraph = graphDisplayPhases.has(room.phase);
+    const networkVisible = canDisplayGraph && room.networkVisible === true;
     const buildingBridges = ['bridges', 'bridges-result'].includes(room.phase);
     const bridges = buildingBridges ? room.bridges : null;
     if (bridges && !bridgeCache.has(bridges.links)) bridgeCache.set(bridges.links, bridgeSummary(bridges));
@@ -155,7 +158,8 @@ export function createQuizServer({
       submitted: Object.keys(quiz?.votes ?? (collecting ? room.networkProfiles : room.answers)).length,
       activity: ['round', 'results'].includes(room.phase) ? readyCheck : null,
       ...(collecting ? { questions: networkQuestions } : {}),
-      ...(room.phase === 'network' || estimating ? { network: {
+      ...(canDisplayGraph ? { networkVisible, networkSource: room.network.source } : {}),
+      ...(networkVisible ? { network: {
         source: room.network.source, nodeCount: room.network.nodeCount, edges: room.network.edges,
       } } : {}),
       results: room.phase === 'results' ? counts : null,
@@ -172,7 +176,7 @@ export function createQuizServer({
         number: quiz.index + 1,
         total: estimateQuestions.length,
         question: estimateQuestions[quiz.index],
-        focus: estimateQuestions[quiz.index].fields[0].id === 'diameter' ? quiz.exact.component : [],
+        focus: networkVisible && estimateQuestions[quiz.index].fields[0].id === 'diameter' ? quiz.exact.component : [],
         reveal: room.phase === 'estimate-result' ? quiz.results[quiz.index] : null,
         summary: room.phase === 'estimate-summary' ? quiz.results : null,
       } } : {}),
@@ -318,6 +322,7 @@ export function createQuizServer({
         saveRoom({
           ...room,
           phase: 'network',
+          networkVisible: false,
           network: {
             ...selected.graph,
             source: choice,
@@ -325,8 +330,10 @@ export function createQuizServer({
           },
         });
       } else if (action === 'reopen' && room.phase === 'network') {
-        const { network, estimation, ...setup } = room;
+        const { network, estimation, networkVisible, ...setup } = room;
         saveRoom({ ...setup, phase: 'network-setup', round: round + 1 });
+      } else if (graphDisplayPhases.has(room.phase) && (action === 'show' || action === 'hide')) {
+        saveRoom({ ...room, networkVisible: action === 'show' });
       } else {
         fail(409, 'The room has moved on. Try again.');
       }
@@ -451,6 +458,7 @@ export function createQuizServer({
         saveRoom({
           ...room,
           phase: 'estimate',
+          networkVisible: false,
           round: round + 1,
           estimation: { index: 0, exact: measureNetwork(room.network), votes: {}, results: [] },
         });
@@ -461,11 +469,11 @@ export function createQuizServer({
         const finished = quiz.index + 1 === estimateQuestions.length;
         if (finished) saveRoom({ ...room, phase: 'estimate-summary' });
         else saveRoom({
-          ...room, phase: 'estimate', round: round + 1,
+          ...room, phase: 'estimate', round: round + 1, networkVisible: false,
           estimation: { ...quiz, index: quiz.index + 1, votes: {} },
         });
       } else if (action === 'back' && room.phase === 'estimate-summary') {
-        saveRoom({ ...room, phase: 'network' });
+        saveRoom({ ...room, phase: 'network', networkVisible: false });
       } else {
         fail(409, 'The room has moved on. Try again.');
       }

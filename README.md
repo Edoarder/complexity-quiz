@@ -20,14 +20,14 @@ npm start
 
 1. From the host console select **Open research questions**. Each phone picks one answer per question about a single project, then submits all three together.
 2. The host sees the number of submitted profiles and three private previews. Compare the graphs with at least one match, at least two matches, and the fixed 24-node backup. Each preview includes links, density, components, largest component, isolates, and triangles.
-3. Choose **Show network** to freeze the selected graph on the projector. A newer submission invalidates an older preview selection. To revisit the choice, select **Reopen research questions**. Existing submissions are retained.
+3. Choose **Use network** to freeze the selected graph. The projector starts with the graph hidden. The host can show or hide it explicitly. A newer submission invalidates an older preview selection. To revisit the choice, select **Reopen research questions**. Existing submissions are retained.
 4. Only submitted profiles create vertices in the live network. “Other” never counts as a match. The backup graph uses fictional anonymous vertices. Late arrivals can still join the room after the graph has been frozen.
 
 ## Run the collective estimation quiz
 
-1. After showing the frozen network, choose **Start estimation quiz** in the host console.
+1. After selecting the frozen network, choose **Start estimation quiz** in the host console.
 2. Players submit one number on each phone. In question four they submit both maximum degree and mean degree. Players can revise their estimates until the host chooses **Reveal estimates**. A reload resumes the current question and restores the player's saved vote.
-3. The projector keeps the graph visible. Each reveal shows the distribution, the exact value and the room mean's signed deviation from that value. Use **Next question** and then **Show summary** for the recap.
+3. The projector hides the graph when each question opens. The host can show or hide it as needed. Each reveal shows the distribution, the exact value and the room mean's signed deviation from that value. Use **Next question** and then **Show summary** for the recap.
 4. Links count once, components include isolated nodes, and mean degree includes every node. The diameter applies to the highlighted largest component. If two components tie in size, the component containing the earliest node in the frozen graph is highlighted.
 
 ## Run Build the Bridges
@@ -41,7 +41,7 @@ npm start
 ## Run Pizza Model vs Laplaciano
 
 1. After Build the Bridges, show or export the research ideas if you like, then choose **Start Pizza Model vs Laplaciano**. The game uses the same players and all confirmed bridges. Two online participants in the same component start with opposing colours. The rest are neutral.
-2. Players with a colour can approach a neighbour with a different colour or a neutral neighbour, ask for their game code and enter it on their phone. Both phones show the outcome as soon as the server processes it. Each pair can play once, with a 12-second cooldown for each participant after an encounter.
+2. Players with a colour can approach a neighbour with a different colour or a neutral neighbour, ask for their game code and enter it on their phone. Both phones show the outcome with a blue/red animation that resolves to the winning colour. Each pair can play once, with a 12-second cooldown for each participant after an encounter.
 3. For each encounter, the server counts both players and their immediate neighbours once each. It draws among Pizza Model supporters (blue) and Laplaciano supporters (red) in proportion to these counts. Neutrals contribute no votes. Both participants adopt the selected colour, even when the initiator is the one who changes. The seed players follow the same rules as everyone else.
 4. The projector shows colours, supporter counts and time. The game ends after six minutes, when a colour disappears, or when the host ends it. The idea with more current supporters wins. Equal totals are a draw. The bridge ideas remain available for host download.
 

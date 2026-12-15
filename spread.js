@@ -94,7 +94,7 @@ export function spreadEncounter(game, a, b, now, draw = randomInt) {
   const neighbourhood = new Set([a, b, ...game.adjacent[a], ...game.adjacent[b]]);
   const support = tally([...neighbourhood].map((node) => game.colors[node]));
   const winner = draw(support.blue + support.red) < support.blue ? blue : red;
-  const event = { a, b, support, winner, before: [game.colors[a], game.colors[b]] };
+  const event = { a, b, support, winner, at: now, before: [game.colors[a], game.colors[b]] };
   const colors = [...game.colors];
   colors[a] = colors[b] = winner;
   const cooldowns = [...game.cooldowns];
@@ -137,6 +137,7 @@ export function spreadPlayer(game, id, players, now) {
     })),
     last: last ? {
       number: last.eventIndex + 1,
+      age: last.event.at === undefined ? null : Math.max(0, now - last.event.at),
       name: players[game.roster[last.other]].name,
       support: last.event.support,
       winner: last.event.winner,
