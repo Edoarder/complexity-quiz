@@ -363,7 +363,11 @@ function renderSpreadPlayer(state) {
     for (const neighbour of player.neighbours) {
       const row = element('li', '');
       const name = state.demo && neighbour.code ? neighbour.name + ' · ' + neighbour.code : neighbour.name;
-      row.append(element('span', name), element('span', factions[neighbour.color] + (neighbour.played ? ' · played' : ''), {
+      const identity = element('span', '', { className: 'spread-neighbour-name' });
+      const dot = element('span', '', { className: 'spread-neighbour-dot faction-' + neighbour.color });
+      dot.setAttribute('aria-hidden', 'true');
+      identity.append(dot, element('span', name));
+      row.append(identity, element('span', factions[neighbour.color] + (neighbour.played ? ' · played' : ''), {
         className: 'faction-' + neighbour.color,
       }));
       list.append(row);

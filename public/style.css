@@ -207,6 +207,9 @@ textarea:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
 .spread-neighbours { padding: 0; list-style: none; }
 .spread-neighbours li { display: flex; justify-content: space-between; gap: .75rem; border-top: 1px solid var(--line); padding: .55rem 0; }
 .spread-neighbours li span { overflow-wrap: anywhere; }
+.spread-neighbour-name { display: inline-flex; align-items: baseline; gap: .55rem; min-width: 0; }
+.spread-neighbour-dot { flex: 0 0 .7rem; width: .7rem; height: .7rem; border-radius: 50%; background: currentColor; }
+.spread-neighbour-dot.faction-neutral { color: #b6b7c0; }
 
 body[data-spread-color="blue"] { background: radial-gradient(ellipse at 50% 0, #213e71, var(--canvas) 82%); }
 body[data-spread-color="red"] { background: radial-gradient(ellipse at 50% 0, #652e47, var(--canvas) 82%); }
