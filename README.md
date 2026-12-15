@@ -20,7 +20,7 @@ npm start
 
 1. From the host console select **Open research questions**. Each phone picks one answer per question about a single project, then submits all three together.
 2. The host sees the number of submitted profiles and three private previews. Compare the graphs with at least one match, at least two matches, and the fixed 24-node backup. Each preview includes links, density, components, largest component, isolates, and triangles.
-3. Choose **Use network** to freeze the selected graph. The projector starts with the graph hidden. The host can show or hide it explicitly. A newer submission invalidates an older preview selection. To revisit the choice, select **Reopen research questions**. Existing submissions are retained.
+3. Choose **Use network** to freeze the selected graph. The host console displays the graph throughout the estimation quiz. The projector starts with the graph hidden, and the host can show or hide it explicitly. A newer submission invalidates an older preview selection. To revisit the choice, select **Reopen research questions**. Existing submissions are retained.
 4. Only submitted profiles create vertices in the live network. “Other” never counts as a match. The backup graph uses fictional anonymous vertices. Late arrivals can still join the room after the graph has been frozen.
 
 ## Run the collective estimation quiz
@@ -35,7 +35,7 @@ npm start
 1. From the quiz summary choose **Start Build the Bridges**. The host can also run it directly after showing a network for rehearsals. Each round lasts six minutes, or until the host chooses **End bridge round**.
 2. Players meet someone new, enter their three-digit code, and write a shared research idea in one sentence (up to 160 characters). The other player accepts on their phone. Either participant can cancel a pending request. Each player can confirm one bridge per round.
 3. Each round's results show the number of connected components before and after the round, and how many pairs went from farther apart to within two links. When the roster has two or more identified topics, the metric includes pairs with two different known topics. Players who selected **Other** can still form links and help connect people as intermediaries. With fewer than two known topics, the metric includes all pairs.
-4. The live graph keeps the real links chosen in the quiz. If the quiz used the fictional backup graph, the app rebuilds a real graph with the two-match rule. The roster includes players already in the room when this game opens.
+4. The host console and projector show the live graph with confirmed bridges highlighted. The graph keeps the real links chosen in the quiz. If the quiz used the fictional backup graph, the app rebuilds a real graph with the two-match rule. The roster includes players already in the room when this game opens.
 5. The host can review the confirmed ideas, show or hide them on the projector, and download them as JSON. Ideas are displayed without names on the projector. The host export includes the pair’s nicknames.
 6. After round one, the host can choose **Start second bridge round**. Players keep their codes and can each make a new bridge with someone they have yet to link to. The second round starts from the graph built in the first round, and both rounds' ideas are available at the end.
 

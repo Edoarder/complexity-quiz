@@ -150,11 +150,16 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   const hidden = await b('state' + query);
   assert.equal(hidden.networkVisible, false);
   assert.equal(hidden.network, undefined);
+  assert.equal((await b('player' + query)).network, undefined);
+  const privateGraph = await hostState();
+  assert.equal(privateGraph.networkVisible, false);
+  assert.deepEqual(privateGraph.network, { nodeCount: 3, edges: [[0, 1]], source: 'match-2' });
   assert.equal((await b('host/network' + query, { action: 'show', round: 1 })).status, 401);
   assert.equal((await control({ action: 'show', round: 1 })).status, 200);
   assert.deepEqual((await b('state' + query)).network, { nodeCount: 3, edges: [[0, 1]], source: 'match-2' });
   assert.equal((await control({ action: 'hide', round: 1 })).status, 200);
   assert.equal((await b('state' + query)).network, undefined);
+  assert.deepEqual((await hostState()).network, privateGraph.network);
   assert.equal((await b('profile' + query, { round: 1, profile: entries[1][2] })).status, 409);
   assert.equal((await control({ action: 'reopen', round: 1 })).status, 200);
   const reopened = await hostState();
@@ -175,6 +180,7 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal((await a('host/estimation' + query, { action: 'start', round: 2 })).status, 401);
   assert.equal((await estimateHost('start', 2)).status, 200);
   assert.equal((await c('state' + query)).networkVisible, false);
+  assert.equal((await hostState()).network.nodeCount, 24);
   const fractionalLinks = await vote(a, 3, { links: 0.5 });
   assert.equal(fractionalLinks.status, 400);
   assert.equal(fractionalLinks.error, 'Links needs a non-negative whole number.');
@@ -232,6 +238,7 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal(summary.estimation.summary.length, 5);
   assert.equal(summary.estimation.summary[4].fields[0].exact, 10);
   assert.equal(summary.network, undefined);
+  assert.equal((await hostState()).network.nodeCount, 24);
   const bridgeHost = (action) => host('host/bridges' + query, { action, round: action === 'start' ? 7 : 8 });
   const bridge = (phone, action, fields) => phone('bridge' + query, { action, round: 8, ...fields });
   assert.equal((await bridgeHost('start')).status, 200);

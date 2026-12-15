@@ -764,6 +764,15 @@ function renderHost(state) {
   }
   controls.append(link('All rooms', '/host'), element('p', '', { className: 'feedback', role: 'status' }));
   panel.append(controls);
+  const graph = state.spread?.graph ?? state.bridges?.graph ?? state.network;
+  if (graph) {
+    const network = element('section', '');
+    network.append(element('h2', state.network ? 'Frozen network' : 'Current network'), networkChart(graph));
+    if (state.bridges?.count) {
+      network.append(element('p', 'Bridges added during the game are pink.', { className: 'bridge-source' }));
+    }
+    panel.append(network);
+  }
   if (state.phase === 'bridges-result' && state.bridgeIdeas.length) {
     const ideas = element('section', '', { className: 'bridge-ideas' });
     ideas.append(element('h2', 'Shared ideas'));

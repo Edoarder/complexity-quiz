@@ -136,7 +136,7 @@ export function createQuizServer({
     return previewCache.get(room);
   }
 
-  function publicState(room) {
+  function publicState(room, { forHost = false } = {}) {
     const players = Object.values(room.players);
     const now = Date.now();
     const counts = Object.fromEntries(readyCheck.options.map(({ id }) => [id, 0]));
@@ -146,6 +146,7 @@ export function createQuizServer({
     const quiz = estimating ? room.estimation : null;
     const canDisplayGraph = graphDisplayPhases.has(room.phase);
     const networkVisible = canDisplayGraph && room.networkVisible === true;
+    const includeNetwork = networkVisible || (forHost && (canDisplayGraph || room.phase === 'estimate-summary'));
     const buildingBridges = ['bridges', 'bridges-result'].includes(room.phase);
     const bridges = buildingBridges ? room.bridges : null;
     if (bridges && !bridgeCache.has(bridges.links)) bridgeCache.set(bridges.links, bridgeSummary(bridges));
@@ -159,7 +160,7 @@ export function createQuizServer({
       activity: ['round', 'results'].includes(room.phase) ? readyCheck : null,
       ...(collecting ? { questions: networkQuestions } : {}),
       ...(canDisplayGraph ? { networkVisible, networkSource: room.network.source } : {}),
-      ...(networkVisible ? { network: {
+      ...(includeNetwork ? { network: {
         source: room.network.source, nodeCount: room.network.nodeCount, edges: room.network.edges,
       } } : {}),
       results: room.phase === 'results' ? counts : null,
@@ -248,7 +249,7 @@ export function createQuizServer({
         })),
         pendingBridges: room.bridges.pending.length,
       } : {};
-      return reply(res, 200, { ...publicState(room), ...setup, ...bridgeSetup });
+      return reply(res, 200, { ...publicState(room, { forHost: true }), ...setup, ...bridgeSetup });
     }
     if (method === 'GET' && path === '/api/state') return reply(res, 200, publicState(getRoom(code)));
     if (method === 'GET' && path === '/api/qr') {
