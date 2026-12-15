@@ -56,6 +56,14 @@ export function pendingBridge(game, index) {
   return game.pending.find((bridge) => involves(bridge, index));
 }
 
+export function confirmBridge(game, pair, replyIdea) {
+  return {
+    ...game,
+    pending: game.pending.filter(({ id }) => id !== pair.id),
+    links: [...game.links, { id: pair.id, a: pair.a, b: pair.b, idea: pair.idea, replyIdea }],
+  };
+}
+
 export function bridgeEligibility(game, a, b) {
   if (a === b || a < 0 || b < 0 || b >= game.roster.length) {
     return 'Enter the name of another participant as they entered it when joining.';

@@ -420,6 +420,87 @@ test('the optional second bridge round carries over confirmed links and gives ea
   assert.deepEqual((await host('host/bridge-ideas' + query)).ideas.map(({ idea }) => idea), [firstIdea, secondIdea]);
 });
 
+test('one browser can play all three games with eight simulated participants', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'complexity-demo-test-'));
+  const { server } = createQuizServer({ directory, hostKey: 'workshop-only' });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const solo = apiClient(origin);
+  const organizer = apiClient(origin);
+  await organizer('host/login', { key: 'workshop-only' });
+  const real = await organizer('host/rooms', {});
+  const created = await solo('demo', {});
+  assert.equal(created.status, 201);
+  const query = '?room=' + created.code;
+  const host = () => solo('host/state' + query);
+  const player = () => solo('player' + query);
+  const action = (path, command, round, fields) => solo('host/' + path + query, { action: command, round, ...fields });
+  assert.equal((await solo('host/rooms')).status, 401);
+  assert.equal((await solo('host/state?room=' + real.code)).status, 401);
+  assert.equal((await organizer('host/state' + query)).status, 404);
+  assert.equal((await organizer('player' + query)).status, 404);
+  assert.deepEqual((await organizer('host/rooms')).rooms, [real.code]);
+  assert.equal((await host()).joined, 8);
+  assert.equal((await solo('join' + query, { nickname: 'Guest' })).status, 200);
+  assert.equal((await action('network', 'open', 0)).status, 200);
+  const profile = { topic: 'networks', method: 'simulation', material: 'biological' };
+  assert.equal((await player()).submitted, 8);
+  assert.equal((await solo('profile' + query, { round: 1, profile })).status, 200);
+  const { revision } = await host();
+  assert.equal((await action('network', 'publish', 1, { choice: 'match-1', revision })).status, 200);
+  assert.equal((await solo('state' + query)).profileSummary.total, 9);
+
+  assert.equal((await action('estimation', 'start', 1)).status, 200);
+  for (let round = 2; round <= 6; round++) {
+    const state = await player();
+    assert.equal(state.submitted, 8);
+    const values = Object.fromEntries(state.estimation.question.fields.map(({ id }) => [id, 1]));
+    assert.equal((await solo('estimate' + query, { round, values })).status, 200);
+    assert.equal((await action('estimation', 'reveal', round)).status, 200);
+    assert.equal((await host()).estimation.reveal.count, 9);
+    assert.equal((await action('estimation', 'next', round)).status, 200);
+  }
+  assert.equal((await host()).phase, 'estimate-summary');
+
+  assert.equal((await action('bridges', 'start', 6)).status, 200);
+  const [partner] = (await player()).demoPartners;
+  assert.ok(partner);
+  const idea = 'Compare research profiles across communities.';
+  assert.equal((await solo('bridge' + query, { action: 'propose', round: 7, partner, idea })).status, 200);
+  assert.equal((await player()).bridgePlayer.pair.state, 'outgoing');
+  const waitUntil = Date.now() + 4000;
+  let pair;
+  do {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    pair = (await player()).bridgePlayer.pair;
+  } while (pair.state !== 'accepted' && Date.now() < waitUntil);
+  assert.equal(pair.state, 'accepted');
+  assert.equal(pair.partner, partner);
+  assert.equal(pair.ideas[0], idea);
+  assert.equal((await action('bridges', 'finish', 7)).status, 200);
+  assert.equal((await action('bridges', 'next-round', 7)).status, 200);
+  assert.ok((await player()).demoPartners.length);
+  assert.equal((await action('bridges', 'finish', 8)).status, 200);
+  assert.equal((await action('spread', 'start', 8)).status, 200);
+
+  const contagion = (await player()).spreadPlayer;
+  assert.notEqual(contagion.color, 'neutral');
+  const neighbour = contagion.neighbours.find(({ color }) => color === 'neutral');
+  assert.match(neighbour.code, /^\d{2}$/);
+  assert.equal((await solo('spread' + query, { round: 9, partner: neighbour.code })).status, 200);
+  assert.equal((await player()).spreadPlayer.last.number, 1);
+  if ((await host()).phase === 'spread') assert.equal((await action('spread', 'simulate', 9)).status, 200);
+  if ((await host()).phase === 'spread') assert.equal((await action('spread', 'finish', 9)).status, 200);
+  assert.equal((await host()).phase, 'spread-result');
+  assert.equal((await solo('demo', {})).status, 201);
+  assert.equal((await solo('state' + query)).status, 404);
+});
+
 test('local red support can reverse a blue encounter with a neutral node', () => {
   const game = {
     roster: ['a', 'b', 'c', 'd', 'e'],

@@ -20,7 +20,7 @@ function distancesFrom(adjacent, start) {
   return distance;
 }
 
-function chooseSeeds(adjacent, available) {
+function chooseSeeds(adjacent, available, preferred) {
   const candidates = [];
   for (const [offset, a] of available.entries()) {
     if (!adjacent[a].length) continue;
@@ -28,18 +28,18 @@ function chooseSeeds(adjacent, available) {
     for (const b of available.slice(offset + 1)) {
       if (!distance.has(b)) continue;
       candidates.push({
-        a, b, size: distance.size,
+        a, b, size: distance.size, preferred: Number(a === preferred || b === preferred),
         distancePenalty: Math.abs(distance.get(b) - 2),
         imbalance: Math.abs(adjacent[a].length - adjacent[b].length),
         degreeSum: adjacent[a].length + adjacent[b].length,
       });
     }
   }
-  return candidates.sort((a, b) => b.size - a.size || a.distancePenalty - b.distancePenalty
+  return candidates.sort((a, b) => b.preferred - a.preferred || b.size - a.size || a.distancePenalty - b.distancePenalty
     || a.imbalance - b.imbalance || b.degreeSum - a.degreeSum)[0];
 }
 
-export function startSpread(bridges, online, now) {
+export function startSpread(bridges, online, now, preferredId) {
   const { roster, baseEdges } = bridges;
   const newEdges = bridges.links.map(({ a, b }) => [a, b]);
   const adjacent = Array.from({ length: roster.length }, () => []);
@@ -49,7 +49,7 @@ export function startSpread(bridges, online, now) {
   }
 
   const available = roster.flatMap((id, index) => online.has(id) ? [index] : []);
-  const seeds = chooseSeeds(adjacent, available);
+  const seeds = chooseSeeds(adjacent, available, roster.indexOf(preferredId));
   if (!seeds) return null;
   const colors = roster.map(() => neutral);
   const [first, second] = randomInt(2) ? [seeds.a, seeds.b] : [seeds.b, seeds.a];
@@ -119,7 +119,7 @@ export function spreadState(game, now) {
   };
 }
 
-export function spreadPlayer(game, id, players, now) {
+export function spreadPlayer(game, id, players, now, demo = false) {
   const index = game.roster.indexOf(id);
   if (index < 0) return null;
 
@@ -137,6 +137,7 @@ export function spreadPlayer(game, id, players, now) {
     cooldown: Math.max(0, Math.ceil((game.cooldowns[index] - now) / 1000)),
     neighbours: game.adjacent[index].map((node) => ({
       name: players[game.roster[node]].name, color: game.colors[node], played: played.has(node),
+      ...(demo && players[game.roster[node]].simulated ? { code: game.codes[node] } : {}),
     })),
     last: last ? {
       number: last.eventIndex + 1,

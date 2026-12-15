@@ -87,6 +87,30 @@ function link(label, href) {
   return element('a', label, { href, className: 'text-link' });
 }
 
+function addDemoStart(panel) {
+  const controls = element('div', '', { className: 'controls' });
+  action(controls, 'Start demo', async () => {
+    const { code } = await api('demo', {});
+    location.href = '/host?room=' + code;
+  });
+  controls.append(element('p', '', { className: 'feedback', role: 'status' }));
+  panel.append(controls);
+}
+
+function demoNavigation() {
+  const navigation = element('nav', '', { className: 'demo-nav', ariaLabel: 'Demo views' });
+  navigation.append(element('strong', 'Solo demo'));
+  for (const [mode, label, href] of [
+    ['host', 'Host controls', '/host' + roomQuery],
+    ['play', 'Player view', playerPage],
+    ['screen', 'Projector view', screenPage],
+  ]) {
+    if (mode === view) continue;
+    navigation.append(element('a', label, { href, target: '_blank', rel: 'noopener', className: 'text-link' }));
+  }
+  return navigation;
+}
+
 function roomEntry() {
   const panel = section('Complexity Quiz', 'Join a live room from your phone.');
   form(panel, 'Room code', {
@@ -254,6 +278,9 @@ function renderBridgePlayer(state) {
     if (!incoming && state.bridges.crossTopics) {
       wrapper.append(element('p', 'Choose someone with a different research topic.'));
     }
+    if (!incoming && state.demoPartners?.length) {
+      wrapper.append(element('p', 'Available demo partners · ' + state.demoPartners.join(', ')));
+    }
     wrapper.append(
       element('label', 'Other participant’s name', { htmlFor: name.id }), name,
       element('label', 'What could you investigate together?', { htmlFor: idea.id }), idea,
@@ -291,8 +318,9 @@ function renderSpreadPlayer(state) {
   const active = state.phase === 'spread';
   const player = state.spreadPlayer;
   if (!player) return section('Pizza Model vs Laplaciano', 'You can follow the game on the main screen.');
-  const panel = section(active ? 'Pizza Model vs Laplaciano' : 'The final result', active
-    ? 'Ask a neighbour for their code in person. Both of you will see the outcome.'
+  const prompt = state.demo ? 'Enter a code from your neighbours list to play an encounter.'
+    : 'Ask a neighbour for their code in person. Both of you will see the outcome.';
+  const panel = section(active ? 'Pizza Model vs Laplaciano' : 'The final result', active ? prompt
     : (state.spread.winner === 'tie' ? 'The two ideas drew.' : factions[state.spread.winner] + ' wins.'));
 
   panel.append(element('p', factions[player.color], { className: 'faction-label faction-' + player.color }));
@@ -313,7 +341,8 @@ function renderSpreadPlayer(state) {
   panel.append(tag('Your code · ' + player.code), element('p', '', { id: 'spread-timing', className: 'bridge-clock' }));
   const canPlaySomeone = player.neighbours.some((neighbour) => !neighbour.played && neighbour.color !== player.color);
   if (player.color === 'neutral') {
-    panel.append(element('p', 'Share your code when a coloured neighbour approaches you.'));
+    panel.append(element('p', state.demo ? 'Use Simulate an encounter in Host controls to let a coloured neighbour play.'
+      : 'Share your code when a coloured neighbour approaches you.'));
   } else if (canPlaySomeone) {
     form(panel, 'Neighbour’s code', {
       maxLength: player.code.length, pattern: '[0-9]{' + player.code.length + '}', inputMode: 'numeric',
@@ -333,7 +362,8 @@ function renderSpreadPlayer(state) {
     const list = element('ul', '', { className: 'spread-neighbours' });
     for (const neighbour of player.neighbours) {
       const row = element('li', '');
-      row.append(element('span', neighbour.name), element('span', factions[neighbour.color] + (neighbour.played ? ' · played' : ''), {
+      const name = neighbour.code ? neighbour.name + ' · ' + neighbour.code : neighbour.name;
+      row.append(element('span', name), element('span', factions[neighbour.color] + (neighbour.played ? ' · played' : ''), {
         className: 'faction-' + neighbour.color,
       }));
       list.append(row);
@@ -633,8 +663,9 @@ function renderScreen(state) {
   }
   const layout = element('div', '', { className: 'screen-grid' });
   const headings = {
-    lobby: ['Complexity Quiz', 'Scan the QR code to join on your phone.'],
-    'network-setup': ['Build the network', 'Scan the QR code and answer three questions about your research.'],
+    lobby: ['Complexity Quiz', state.demo ? 'Eight simulated players are ready.' : 'Scan the QR code to join on your phone.'],
+    'network-setup': ['Build the network', state.demo ? 'Answer the three research questions in your player view.'
+      : 'Scan the QR code and answer three questions about your research.'],
     round: [state.activity?.title, state.activity?.prompt],
     results: ['Ready check results', 'Responses from the room'],
   };
@@ -653,13 +684,16 @@ function renderScreen(state) {
     }
     panel.append(summary);
   }
-  const joinPanel = element('aside', '', { className: 'qr-card' });
-  joinPanel.append(
-    element('img', '', { src: '/api/qr' + roomQuery, alt: 'QR code to join room ' + room, width: 400, height: 400 }),
-    element('strong', 'Join room ' + room),
-    link(new URL(playerPage, location.origin).href, playerPage),
-  );
-  layout.append(panel, joinPanel);
+  layout.append(panel);
+  if (!state.demo) {
+    const joinPanel = element('aside', '', { className: 'qr-card' });
+    joinPanel.append(
+      element('img', '', { src: '/api/qr' + roomQuery, alt: 'QR code to join room ' + room, width: 400, height: 400 }),
+      element('strong', 'Join room ' + room),
+      link(new URL(playerPage, location.origin).href, playerPage),
+    );
+    layout.append(joinPanel);
+  }
   app.replaceChildren(layout);
 }
 
@@ -697,7 +731,8 @@ function renderNetworkPreviews(panel, state) {
 
 function renderHost(state) {
   const explanation = {
-    lobby: 'Open the projector view and let everyone join. Start when the room is ready.',
+    lobby: state.demo ? 'Eight simulated players are ready. Open Player view to join, then open the research questions here.'
+      : 'Open the projector view and let everyone join. Start when the room is ready.',
     round: 'Responses come in live. Reveal the totals when you’re ready.',
     results: 'Results are visible on the projector. Return to the lobby to run another round.',
     'network-setup': 'Compare the live previews, then choose which network to freeze. Only submitted profiles are included. “Other” does not create links.',
@@ -717,7 +752,9 @@ function renderHost(state) {
   panel.append(tag('Room ' + room));
   if (!state.bridges && !state.spread) panel.append(counts());
   const controls = element('div', '', { className: 'controls' });
-  controls.append(element('a', 'Open projector view', { href: screenPage, target: '_blank', rel: 'noopener', className: 'text-link' }));
+  if (!state.demo) {
+    controls.append(element('a', 'Open projector view', { href: screenPage, target: '_blank', rel: 'noopener', className: 'text-link' }));
+  }
   const estimateAction = {
     network: ['Start estimation quiz', 'start'],
     estimate: ['Reveal estimates', 'reveal'],
@@ -762,6 +799,12 @@ function renderHost(state) {
     'bridges-result': ['Start Pizza Model vs Laplaciano', 'start'],
     spread: ['End idea game', 'finish'],
   }[state.phase];
+  if (state.demo && state.phase === 'spread') {
+    action(controls, 'Simulate an encounter', async () => {
+      await api('host/spread' + roomQuery, { action: 'simulate', round: state.round });
+      await poll();
+    }, true);
+  }
   if (spreadCommand) {
     const [label, command] = spreadCommand;
     action(controls, label, async () => {
@@ -812,7 +855,8 @@ function renderHost(state) {
       await poll();
     }, state.phase === 'lobby');
   }
-  controls.append(link('All rooms', '/host'), element('p', '', { className: 'feedback', role: 'status' }));
+  controls.append(state.demo ? link('Back to home', '/') : link('All rooms', '/host'),
+    element('p', '', { className: 'feedback', role: 'status' }));
   panel.append(controls);
   const graph = state.spread?.graph ?? state.bridges?.graph ?? state.network;
   if (graph) {
@@ -843,15 +887,12 @@ function renderHost(state) {
 async function hostGate() {
   try {
     const { rooms } = await api('host/rooms');
-    if (room && roomCode.test(room)) {
-      await poll();
-      return;
-    }
     const panel = section('Complexity Quiz', 'Create a room for the workshop or reopen a rehearsal.');
     action(panel, 'Create room', async () => {
       const { code } = await api('host/rooms', {});
       location.href = '/host?room=' + code;
     });
+    addDemoStart(panel);
     if (rooms.length) {
       const list = element('ul', '', { className: 'rooms' });
       for (const code of rooms) {
@@ -865,13 +906,20 @@ async function hostGate() {
     app.replaceChildren(panel);
   } catch (error) {
     if (error.status !== 401) throw error;
-    const panel = section('Host access', 'Enter the host key to manage rooms.');
-    form(panel, 'Host key', { type: 'password', autocomplete: 'current-password' }, 'Unlock', async (key) => {
-      await api('host/login', { key });
-      await hostGate();
-    });
-    app.replaceChildren(panel);
+    showHostLogin();
   }
+}
+
+function showHostLogin() {
+  renderKey = '';
+  const panel = section('Host access', 'Enter the host key to manage workshop rooms.');
+  form(panel, 'Host key', { type: 'password', autocomplete: 'current-password' }, 'Unlock', async (key) => {
+    await api('host/login', { key });
+    if (roomCode.test(room)) await poll();
+    else await hostGate();
+  });
+  addDemoStart(panel);
+  app.replaceChildren(panel);
 }
 
 function animateEncounter(state) {
@@ -929,6 +977,7 @@ async function poll() {
       if (view === 'play') renderPlayer(state);
       if (view === 'screen') renderScreen(state);
       if (view === 'host') renderHost(state);
+      if (state.demo) app.prepend(demoNavigation());
       renderKey = key;
     }
     current = state;
@@ -945,7 +994,7 @@ async function poll() {
     if (view === 'host' && error.status === 401) {
       updateConnection('', '');
       polling = false;
-      await hostGate();
+      showHostLogin();
       return;
     }
     if (error.status === 404) {
@@ -972,14 +1021,15 @@ window.addEventListener('online', resume);
 window.addEventListener('pageshow', (event) => { if (event.persisted) resume(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && current) resume(); });
 
-if (view === 'host') {
-  hostGate().catch((error) => app.replaceChildren(section('Host unavailable', error.message)));
-} else if (roomCode.test(room)) {
+if (roomCode.test(room)) {
   void poll();
+} else if (view === 'host') {
+  hostGate().catch((error) => app.replaceChildren(section('Host unavailable', error.message)));
 } else if (view === 'play') {
   roomEntry();
 } else {
-  const panel = section('Complexity Quiz', 'Open the host console to create a room and show its QR code.');
+  const panel = section('Complexity Quiz', 'Play a solo demo with eight simulated participants or join a workshop room.');
+  addDemoStart(panel);
   panel.append(link('Host console', '/host'), link('Join a room', '/play'));
   app.replaceChildren(panel);
 }

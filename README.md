@@ -2,6 +2,16 @@
 
 A multiplayer web app for the Fostering Research Synergies workshop. The host opens a room and projects its QR code. Participants join from their phones and can resume in the same browser after a reload or a lost connection.
 
+## Try the solo demo
+
+1. Open the home page and choose **Start demo**. Eight simulated players join a private practice room. The demo needs no host key.
+2. Open **Player view** and **Projector view** in the same browser. Join with your name in Player view. Keep the host tab open to advance the game.
+3. Open the research questions, submit your own profile, then choose a network. The simulated players supply profiles and estimates. Reveal the results from the host tab and move through all five questions.
+4. In **Build the Bridges**, pick one of the suggested names and write a research idea. The simulated player replies automatically. You can also try the optional second round.
+5. In **Pizza Model vs Laplaciano**, enter a simulated neighbour’s two-digit code from the player view. Use **Simulate an encounter** in Host controls to let a simulated player take a turn. **End idea game** reveals the final result.
+
+The demo lasts up to two hours and survives page reloads in the browser that started it. Starting a new demo replaces the previous one in that browser. Demo rooms are held in memory and disappear when the server restarts.
+
 ## Run locally
 
 Requires Node.js 22 or later.

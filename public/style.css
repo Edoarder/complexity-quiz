@@ -52,6 +52,9 @@ button:disabled { opacity: .6; cursor: wait; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; }
 .controls .text-link { margin: 0; }
 .controls .feedback { flex-basis: 100%; }
+.demo-nav { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1rem; margin-bottom: 1.4rem; }
+.demo-nav .text-link { margin: 0; }
+.panel > .controls + .text-link { margin-top: 1rem; }
 .rooms, .results { list-style: none; padding: 0; }
 .results li { display: grid; grid-template-columns: minmax(5rem, 10rem) 1fr 2rem; align-items: center; gap: .65rem; margin: .75rem 0; }
 progress { accent-color: var(--lime); width: 100%; height: 1rem; }
