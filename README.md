@@ -37,7 +37,7 @@ npm start
 
 1. After selecting the frozen network, choose **Start estimation quiz** in the host console.
 2. Players submit one number on each phone. In question four they submit both maximum degree and mean degree. Players can revise their estimates until the host chooses **Reveal estimates**. A reload resumes the current question and restores the player's saved vote.
-3. The projector hides the graph when each question opens. The host can show or hide it as needed. Each reveal shows the distribution, the exact value and the room mean's signed deviation from that value. Use **Next question** and then **Show summary** for the recap.
+3. The projector hides the graph when each question opens. The host can show or hide it as needed. Each reveal shows the distribution, exact value, and room mean. On their phone, players also see their own estimate marked on the chart and how far above or below the exact value it was. Use **Next question** and then **Show summary** for the recap.
 4. Links count once, components include isolated nodes, and mean degree includes every node. The diameter applies to the highlighted largest component. If two components tie in size, the component containing the earliest node in the frozen graph is highlighted.
 
 ## Run Build the Bridges

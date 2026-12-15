@@ -398,10 +398,14 @@ function renderPlayer(state) {
     panel = renderBridgePlayer(state);
   } else if (state.phase === 'estimate') {
     panel = renderEstimateVote(state);
-  } else if (state.phase === 'estimate-result' || state.phase === 'estimate-summary') {
-    const done = state.phase === 'estimate-summary';
-    panel = section(done ? 'Quiz complete' : 'Time to reveal', done
-      ? 'See how the room did on the main screen.' : 'Look at the main screen for the distribution and the exact answer.');
+  } else if (state.phase === 'estimate-result') {
+    const { question, number, total } = state.estimation;
+    panel = section(question.title);
+    panel.classList.add('estimate-player-result');
+    panel.prepend(tag('Question ' + number + ' / ' + total));
+    panel.append(estimationReadings(state, true));
+  } else if (state.phase === 'estimate-summary') {
+    panel = section('Quiz complete', 'See how the room did on the main screen.');
     panel.append(tag('Room ' + room));
   } else if (state.phase === 'results') {
     panel = section('Responses are in', 'Look at the main screen. You’ll stay in the room for the next activity.');
@@ -494,6 +498,44 @@ function estimationSummary(results) {
   return scroll;
 }
 
+function estimationReadings(state, personal = false) {
+  const { question, reveal } = state.estimation;
+  const readings = element('div', '', { className: 'estimate-readings' });
+  if (personal) readings.classList.add('estimate-readings-personal');
+  else if (!state.network) readings.classList.add('estimate-readings-wide');
+  readings.append(element('p', reveal.count
+    ? 'Distribution of estimates · ' + reveal.count + (reveal.count === 1 ? ' response' : ' responses')
+    : 'No estimates submitted.', { className: 'estimate-response-label' }));
+  if (personal && reveal.count && !state.estimate) {
+    readings.append(element('p', 'You did not submit an estimate for this question.', { className: 'estimate-response-label' }));
+  }
+  for (const [index, result] of reveal.fields.entries()) {
+    const block = element('section', '', { className: 'estimate-result' });
+    block.append(element('h2', result.label));
+    const estimate = personal ? state.estimate?.[question.fields[index].id] ?? null : null;
+    const rows = [
+      ['Exact value', formatExact(result.exact), 'exact'],
+      ['Room mean', formatEstimate(result.mean), 'mean'],
+    ];
+    if (estimate !== null) {
+      rows.push(['Your estimate', String(estimate), 'personal'],
+        ['Distance from exact', formatGap(estimate - result.exact), 'gap']);
+    } else if (!personal) {
+      rows.push(['Mean vs exact', formatGap(result.difference), 'gap']);
+    }
+    const measures = element('dl', '', { className: 'estimate-measures' });
+    for (const [label, value, style] of rows) {
+      const item = element('div', '', { className: 'estimate-measure-' + style });
+      item.append(element('dt', label), element('dd', value));
+      measures.append(item);
+    }
+    block.append(measures);
+    if (result.distribution.length) block.append(estimateChart(result, estimate));
+    readings.append(block);
+  }
+  return readings;
+}
+
 function estimationScreen(state) {
   const { question, number, total, reveal, focus, summary } = state.estimation;
   const panel = section(summary ? 'How close did we get?' : question.title,
@@ -507,29 +549,8 @@ function estimationScreen(state) {
   panel.prepend(tag('Question ' + number + ' / ' + total));
   const layout = element('div', '', { className: reveal && state.network ? 'estimate-layout has-reveal' : 'estimate-layout' });
   if (state.network) layout.append(networkChart(state.network, focus));
-  const readings = element('div', '', { className: state.network ? 'estimate-readings' : 'estimate-readings estimate-readings-wide' });
   if (reveal) {
-    readings.append(element('p', reveal.count
-      ? 'Distribution of estimates · ' + reveal.count + (reveal.count === 1 ? ' response' : ' responses')
-      : 'No estimates submitted.', { className: 'estimate-response-label' }));
-    for (const result of reveal.fields) {
-      const block = element('section', '', { className: 'estimate-result' });
-      block.append(element('h2', result.label));
-      const measures = element('dl', '', { className: 'estimate-measures' });
-      for (const [label, value, style] of [
-        ['Exact value', formatExact(result.exact), 'exact'],
-        ['Room mean', formatEstimate(result.mean), 'mean'],
-        ['Mean vs exact', formatGap(result.difference), 'gap'],
-      ]) {
-        const item = element('div', '', { className: 'estimate-measure-' + style });
-        item.append(element('dt', label), element('dd', value));
-        measures.append(item);
-      }
-      block.append(measures);
-      if (result.distribution.length) block.append(estimateChart(result));
-      readings.append(block);
-    }
-    layout.append(readings);
+    layout.append(estimationReadings(state));
   } else {
     const tally = element('p', '', { className: 'estimate-tally' });
     tally.append(element('strong', String(state.submitted), { id: 'submitted' }), element('span', ' estimates submitted'));

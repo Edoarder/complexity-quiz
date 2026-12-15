@@ -131,6 +131,13 @@ body[data-view="screen"] main:has(.profile-stage) { padding-top: clamp(1.75rem, 
 .estimate-measures dd { font-size: clamp(1.05rem, 2vw, 1.8rem); margin: .12rem 0 0; font-weight: 700; }
 .estimate-measure-exact dd { color: var(--lime); }
 .estimate-measure-mean dd { color: #dec8ff; }
+body[data-view="play"] .estimate-player-result h1 { font-size: clamp(1.7rem, 7vw, 2.5rem); margin-bottom: 1rem; }
+.estimate-player-result .room-tag { margin: 0 0 .75rem; }
+.estimate-readings-personal { --estimate-personal: #ffacd6; }
+.estimate-readings-personal .estimate-measures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.estimate-readings-personal dd { overflow-wrap: anywhere; }
+.estimate-measure-personal dd { color: var(--estimate-personal); }
+.estimate-personal-point { fill: var(--estimate-personal); }
 .estimate-chart { width: 100%; max-height: 8.5rem; display: block; margin-top: .35rem; }
 .estimate-bar { fill: #777296; }
 .estimate-axis { stroke: #8e89ad; }

@@ -18,7 +18,7 @@ export function formatGap(difference) {
   return rounded + (difference > 0 ? ' above' : ' below');
 }
 
-export function estimateChart(result) {
+export function estimateChart(result, personalEstimate = null) {
   const distribution = result.distribution;
   const values = [result.exact, ...distribution.map(([value]) => value)];
   const low = Math.min(...values);
@@ -71,6 +71,13 @@ export function estimateChart(result) {
     svg.append(svgNode('line', { x1: x, y1: top, x2: x, y2: bottom, class: 'estimate-' + kind }));
     if (kind === 'exact') svg.append(svgNode('circle', { cx: x, cy: top - 4, r: 4, class: 'estimate-exact-point' }));
     else svg.append(svgNode('path', { d: 'M' + (x - 4) + ' 108h8l-4 5z', class: 'estimate-mean-point' }));
+  }
+  if (personalEstimate !== null) {
+    const x = scale(personalEstimate);
+    svg.append(svgNode('path', {
+      d: 'M' + x + ' ' + (bottom - 5) + 'l5 5-5 5-5-5z',
+      class: 'estimate-personal-point',
+    }));
   }
   for (const [value, x, anchor] of low === high ? [[low, scale(low), 'middle']] : [[low, left, 'start'], [high, left + width, 'end']]) {
     const label = svgNode('text', { x, y: 121, 'text-anchor': anchor, class: 'estimate-axis-label' });

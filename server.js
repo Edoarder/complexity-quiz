@@ -346,7 +346,7 @@ export function createQuizServer({
         player: player ? { name: player.name, nameNeedsChange: nameOwner(room.players, player.name)?.id !== id } : null,
         answer: room.answers[id] ?? null,
         profile: room.networkProfiles?.[id] ?? null,
-        estimate: room.phase === 'estimate' ? room.estimation.votes[id] ?? null : null,
+        estimate: ['estimate', 'estimate-result'].includes(room.phase) ? room.estimation.votes[id] ?? null : null,
         spreadPlayer: room.spread ? spreadPlayer(room.spread, id, room.players, Date.now(), room.demo) : null,
         bridgePlayer: bridgeGame ? bridgePlayerState(bridgeGame, id, room.players, room.phase === 'bridges') : null,
         ...(room.demo && room.phase === 'bridges' ? { demoPartners: demoBridgeTargets(bridgeGame, room.players, bridgeGame.roster.indexOf(id))

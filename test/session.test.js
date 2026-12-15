@@ -226,10 +226,16 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
     label: 'Links', decimal: false, exact: 33, mean: 32, difference: -1,
     distribution: [[30, 1], [34, 1]],
   });
+  assert.deepEqual((await a('player' + query)).estimate, { links: 30 });
+  assert.deepEqual((await b('player' + query)).estimate, { links: 34 });
+  assert.equal((await c('player' + query)).estimate, null);
+  assert.equal((await c('state' + query)).estimate, undefined);
+  assert.equal((await hostState()).estimate, undefined);
   assert.equal((await vote(a, 3, { links: 31 })).status, 409);
   assert.equal((await control({ action: 'show', round: 3 })).status, 200);
   assert.equal((await c('state' + query)).networkVisible, true);
   assert.equal((await estimateHost('next', 3)).status, 200);
+  assert.equal((await a('player' + query)).estimate, null);
   assert.equal((await c('state' + query)).networkVisible, false);
   assert.equal((await control({ action: 'show', round: 3 })).status, 409);
   assert.equal((await vote(a, 3, { links: 31 })).status, 409);
@@ -239,14 +245,17 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal(triangles.fields[0].mean, null);
   assert.equal((await estimateHost('next', 4)).status, 200);
   assert.equal((await vote(b, 5, { components: 2 })).status, 200);
+  assert.equal((await vote(d, 5, { components: 0 })).status, 200);
   assert.equal((await estimateHost('reveal', 5)).status, 200);
   assert.equal((await c('state' + query)).estimation.reveal.fields[0].exact, 3);
+  assert.deepEqual((await d('player' + query)).estimate, { components: 0 });
   assert.equal((await estimateHost('next', 5)).status, 200);
   assert.equal((await vote(a, 6, { 'max-degree': 4 })).status, 400);
   assert.equal((await vote(a, 6, { 'max-degree': 4, 'mean-degree': 2.5 })).status, 200);
   assert.equal((await estimateHost('reveal', 6)).status, 200);
   const degrees = (await c('state' + query)).estimation.reveal;
   assert.deepEqual(degrees.fields.map((field) => field.exact), [4, 2.75]);
+  assert.deepEqual((await a('player' + query)).estimate, { 'max-degree': 4, 'mean-degree': 2.5 });
   assert.equal((await estimateHost('next', 6)).status, 200);
   assert.deepEqual((await c('state' + query)).estimation.focus, []);
   assert.equal((await control({ action: 'show', round: 7 })).status, 200);
