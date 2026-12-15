@@ -144,6 +144,11 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal((await a('profile' + query, { round: 1, profile: { topic: 'cities' } })).status, 400);
   const setup = await hostState();
   assert.equal(setup.submitted, 3);
+  assert.equal(setup.rulesVisible, true);
+  assert.equal((await a('host/rules' + query, { visible: false })).status, 401);
+  assert.equal((await host('host/rules' + query, { visible: 'false' })).status, 400);
+  assert.equal((await host('host/rules' + query, { visible: false })).status, 200);
+  assert.equal((await b('player' + query)).rulesVisible, false);
   assert.equal((await b('state' + query)).profileSummary, undefined);
   assert.equal(setup.previews['match-1'].stats.triangles, 1);
   assert.deepEqual(setup.previews['match-2'].graph.edges, [[0, 1]]);
@@ -153,6 +158,9 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal((await control({ action: 'publish', round: 1, revision: 2, choice: 'match-2' })).status, 409);
   assert.equal((await control({ action: 'publish', round: 1, revision: setup.revision, choice: 'match-2' })).status, 200);
   const hidden = await b('state' + query);
+  assert.equal(hidden.rulesVisible, false);
+  assert.equal((await host('host/rules' + query, { visible: true })).status, 200);
+  assert.equal((await b('state' + query)).rulesVisible, true);
   assert.equal(hidden.networkVisible, false);
   assert.equal(hidden.network, undefined);
   const { profileSummary } = hidden;
@@ -456,6 +464,7 @@ test('one browser can play all three games with eight simulated participants', a
   assert.equal((await organizer('player' + query)).status, 404);
   assert.deepEqual((await organizer('host/rooms')).rooms, [real.code]);
   assert.equal((await host()).joined, 8);
+  assert.equal((await host()).rulesVisible, true);
   assert.equal((await solo('join' + query, { nickname: 'Guest' })).status, 200);
   assert.equal((await action('network', 'open', 0)).status, 200);
   const profile = { topic: 'networks', method: 'simulation', material: 'biological' };

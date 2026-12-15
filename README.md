@@ -2,6 +2,8 @@
 
 A multiplayer web app for the Fostering Research Synergies workshop. The host opens a room and projects its QR code. Participants join from their phones and can resume in the same browser after a reload or a lost connection.
 
+The **Game rules** switch in Host controls shows or hides the instructions on the projector and player views. It starts on for every room, including the demo, and applies across all games in the room.
+
 ## Try the solo demo
 
 1. Open the home page and choose **Start demo**. Eight simulated players join a private practice room. The demo needs no host key.

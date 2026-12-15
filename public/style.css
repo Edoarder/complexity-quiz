@@ -52,6 +52,14 @@ button:disabled { opacity: .6; cursor: wait; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; }
 .controls .text-link { margin: 0; }
 .controls .feedback { flex-basis: 100%; }
+.game-rules {
+  max-width: 46rem; margin: 1rem 0 1.4rem; padding: .8rem 1rem;
+  background: var(--surface); border-radius: .65rem; border-inline-start: .2rem solid var(--lime);
+  font-size: clamp(.95rem, 1.55vw, 1.2rem);
+}
+.game-rules h2 { font-size: 1.1em; margin: 0 0 .45rem; }
+.game-rules ul { margin: 0; padding-inline-start: 1.25em; }
+.game-rules li + li { margin-top: .25em; }
 .demo-nav { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1rem; margin-bottom: 1.4rem; }
 .demo-nav .text-link { margin: 0; }
 .panel > .controls + .text-link { margin-top: 1rem; }

@@ -195,6 +195,7 @@ export function createQuizServer({
     return {
       code: room.code,
       ...(room.demo ? { demo: true } : {}),
+      rulesVisible: room.rulesVisible !== false,
       phase: room.phase,
       round: room.round,
       joined: players.length,
@@ -306,6 +307,15 @@ export function createQuizServer({
         saveRoom(room);
         return reply(res, 201, { code: room.code });
       }
+    }
+
+    if (method === 'POST' && path === '/api/host/rules') {
+      const { visible } = await bodyOf(req);
+      requireHost(req, code);
+      const room = getRoom(req, code);
+      if (typeof visible !== 'boolean') fail(400, 'Choose whether to show the rules.');
+      saveRoom({ ...room, rulesVisible: visible });
+      return reply(res, 200, { ok: true });
     }
 
     if (method === 'GET' && path === '/api/host/state') {

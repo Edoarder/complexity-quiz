@@ -758,6 +758,49 @@ function renderNetworkPreviews(panel, state) {
   panel.append(grid);
 }
 
+const gameRules = {
+  'network-setup': [
+    'Answer three questions about your research. Choose the closest option for each.',
+    'The host builds a network from shared answers or picks a backup network.',
+    'Then estimate five properties of the network. The room sees how close it got.',
+  ],
+  estimate: [
+    'Enter your best estimate on your phone. You can revise it until the reveal.',
+    'After each question, see the room’s guesses, the exact answer, and how close your own guess was.',
+  ],
+  bridges: [
+    'Meet someone you aren’t linked to yet. If asked, choose someone with a different research topic.',
+    'Both of you enter each other’s join name and a short research idea. You can use the same idea.',
+    'You can add one bridge per round. Try to connect groups that are far apart.',
+  ],
+  spread: [
+    'Two players start with different ideas. Everyone else starts neutral.',
+    'If you have a colour, ask a neutral or differently coloured neighbour for their code and enter it.',
+    'Local support changes the odds. Both players take the winning colour and wait 7 seconds before another encounter.',
+    'The idea with the most supporters at the end wins.',
+  ],
+};
+
+function refreshGameRules(state) {
+  if (view === 'host') return;
+  const existing = document.getElementById('game-rules');
+  const eligible = state.rulesVisible && (view === 'screen' || (state.player && !state.player.nameNeedsChange))
+    && (state.phase !== 'estimate' || state.estimation.number === 1);
+  const rules = eligible ? gameRules[state.phase] : null;
+  if (!rules) {
+    existing?.remove();
+    return;
+  }
+  if (existing) return;
+  const heading = app.querySelector('h1');
+  const intro = heading.nextElementSibling;
+  const card = element('section', '', { id: 'game-rules', className: 'game-rules', ariaLabel: 'How to play' });
+  const list = element('ul', '');
+  for (const rule of rules) list.append(element('li', rule));
+  card.append(element('h2', 'How to play'), list);
+  (intro?.classList.contains('lede') ? intro : heading).after(card);
+}
+
 function renderHost(state) {
   const explanation = {
     lobby: state.demo ? 'Eight simulated players are ready. Open Player view to join, then open the research questions here.'
@@ -884,6 +927,11 @@ function renderHost(state) {
       await poll();
     }, state.phase === 'lobby');
   }
+  action(controls, 'Game rules · ' + (state.rulesVisible ? 'On' : 'Off'), async () => {
+    await api('host/rules' + roomQuery, { visible: !state.rulesVisible });
+    await poll();
+  }, true);
+  controls.lastChild.setAttribute('aria-pressed', String(state.rulesVisible));
   controls.append(state.demo ? link('Back to home', '/') : link('All rooms', '/host'),
     element('p', '', { className: 'feedback', role: 'status' }));
   panel.append(controls);
@@ -1001,7 +1049,7 @@ async function poll() {
       ? [playerSpread?.last?.number, playerSpread?.neighbours.map(({ color }) => color).join(',')]
       : [state.spread?.eventCount];
     const key = [state.phase, state.round, state.player?.name, state.player?.nameNeedsChange,
-      state.revision, state.networkVisible, ...bridgeKey, ...spreadKey].join('/');
+      state.revision, state.networkVisible, view === 'host' ? state.rulesVisible : null, ...bridgeKey, ...spreadKey].join('/');
     if (key !== renderKey) {
       if (view === 'play') renderPlayer(state);
       if (view === 'screen') renderScreen(state);
@@ -1010,6 +1058,7 @@ async function poll() {
       renderKey = key;
     }
     current = state;
+    refreshGameRules(state);
     refreshCounts(state);
     refreshBridgeTimer(state);
     refreshSpreadTimer(state);
