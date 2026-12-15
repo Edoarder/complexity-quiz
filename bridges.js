@@ -1,4 +1,4 @@
-import { linkProfiles } from './network.js';
+import { graphData, linkProfiles } from './network.js';
 
 export const bridgeDurationMs = 6 * 60 * 1000;
 export const ideaLimit = 160;
@@ -13,9 +13,23 @@ export function startBridges(room, now) {
   return {
     roster, topics, source, baseEdges,
     crossTopics: new Set(topics.filter(Boolean)).size >= 2,
+    number: 1,
+    roundStart: 0,
     deadline: now + bridgeDurationMs,
     pending: [],
     links: [],
+    showIdeas: false,
+  };
+}
+
+export function startSecondBridgeRound(game, now) {
+  return {
+    ...game,
+    number: 2,
+    roundStart: game.links.length,
+    deadline: now + bridgeDurationMs,
+    pending: [],
+    links: [...game.links],
     showIdeas: false,
   };
 }
@@ -38,8 +52,8 @@ function involves(pair, index) {
   return pair.a === index || pair.b === index;
 }
 
-export function hasBridge(game, index) {
-  return game.links.some((bridge) => involves(bridge, index));
+function roundBridges(game) {
+  return game.links.slice(game.roundStart ?? 0);
 }
 
 export function pendingBridge(game, index) {
@@ -50,24 +64,25 @@ export function bridgeEligibility(game, a, b) {
   if (a === b || a < 0 || b < 0 || b >= game.roster.length) {
     return 'Enter the code of another participant in this game.';
   }
-  if (hasBridge(game, a) || hasBridge(game, b)) return 'One of you has already built a bridge.';
+  if (roundBridges(game).some((bridge) => involves(bridge, a) || involves(bridge, b))) {
+    return 'One of you has already built a bridge this round.';
+  }
   if (pendingBridge(game, a) || pendingBridge(game, b)) return 'One of you already has a bridge waiting for confirmation.';
   if (game.crossTopics && game.topics[a] && game.topics[a] === game.topics[b]) {
     return 'Choose someone who picked a different research topic.';
   }
-  if (game.baseEdges.some(([x, y]) => (x === a && y === b) || (x === b && y === a))) {
+  if (game.baseEdges.some(([x, y]) => (x === a && y === b) || (x === b && y === a)) ||
+      game.links.some((bridge) => involves(bridge, a) && involves(bridge, b))) {
     return 'You are already linked. Try meeting someone new.';
   }
   return null;
 }
 
-function reachablePairs(game, links) {
-  const adjacent = Array.from({ length: game.roster.length }, () => new Set());
-  for (const [a, b] of [...game.baseEdges, ...links.map(({ a, b }) => [a, b])]) {
-    adjacent[a].add(b);
-    adjacent[b].add(a);
-  }
-
+function reachability(game, bridges) {
+  const { adjacent, components } = graphData({
+    nodeCount: game.roster.length,
+    edges: [...game.baseEdges, ...bridges],
+  });
   let eligible = 0;
   let reachable = 0;
   for (let a = 0; a < adjacent.length; a++) {
@@ -81,22 +96,30 @@ function reachablePairs(game, links) {
       if (withinTwo.has(b)) reachable++;
     }
   }
-  return { eligible, reachable };
+  return { eligible, reachable, components: components.length };
 }
 
 export function bridgeSummary(game) {
-  const before = reachablePairs(game, []);
-  const after = reachablePairs(game, game.links);
+  const bridges = game.links.map(({ a, b }) => [a, b]);
+  const roundStart = game.roundStart ?? 0;
+  const roundCount = bridges.length - roundStart;
+  const before = reachability(game, bridges.slice(0, roundStart));
+  const after = roundCount ? reachability(game, bridges) : before;
+  const first = roundCount > 1 ? reachability(game, bridges.slice(0, roundStart + 1)) : after;
   return {
     graph: {
       nodeCount: game.roster.length,
       edges: game.baseEdges,
-      bridges: game.links.map(({ a, b }) => [a, b]),
+      bridges,
     },
+    roundCount,
+    componentsBefore: before.components,
+    componentsAfter: after.components,
     before: before.reachable,
     after: after.reachable,
     eligible: before.eligible,
-    firstBridgeGain: game.links.length ? reachablePairs(game, game.links.slice(0, 1)).reachable - before.reachable : 0,
+    firstBridgeGain: first.reachable - before.reachable,
+    spotlightIndex: roundCount ? roundStart : null,
   };
 }
 
@@ -104,7 +127,7 @@ export function bridgePlayerState(game, id, players, active) {
   const index = game.roster.indexOf(id);
   if (index < 0) return null;
   const pending = active ? pendingBridge(game, index) : undefined;
-  const accepted = game.links.find((bridge) => involves(bridge, index));
+  const accepted = roundBridges(game).find((bridge) => involves(bridge, index));
   const pair = accepted ?? pending;
   return {
     code: codeFor(index),

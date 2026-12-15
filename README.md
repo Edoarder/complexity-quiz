@@ -32,11 +32,12 @@ npm start
 
 ## Run Build the Bridges
 
-1. From the quiz summary choose **Start Build the Bridges**. The host can also run it directly after showing a network for rehearsals. The game lasts six minutes, or until the host chooses **End bridge game**.
-2. Players meet someone new, enter their three-digit code, and write a shared research idea in one sentence (up to 160 characters). The other player accepts on their phone. Either participant can cancel a pending request, and only one bridge per person is allowed.
-3. Results show how many pairs went from farther apart to within two links. When the roster has two or more identified topics, the metric includes pairs with two different known topics. Players who selected **Other** can still form links and help connect people as intermediaries. With fewer than two known topics, the metric includes all pairs.
+1. From the quiz summary choose **Start Build the Bridges**. The host can also run it directly after showing a network for rehearsals. Each round lasts six minutes, or until the host chooses **End bridge round**.
+2. Players meet someone new, enter their three-digit code, and write a shared research idea in one sentence (up to 160 characters). The other player accepts on their phone. Either participant can cancel a pending request. Each player can confirm one bridge per round.
+3. Each round's results show the number of connected components before and after the round, and how many pairs went from farther apart to within two links. When the roster has two or more identified topics, the metric includes pairs with two different known topics. Players who selected **Other** can still form links and help connect people as intermediaries. With fewer than two known topics, the metric includes all pairs.
 4. The live graph keeps the real links chosen in the quiz. If the quiz used the fictional backup graph, the app rebuilds a real graph with the two-match rule. The roster includes players already in the room when this game opens.
 5. The host can review the confirmed ideas, show or hide them on the projector, and download them as JSON. Ideas are displayed without names on the projector. The host export includes the pair’s nicknames.
+6. After round one, the host can choose **Start second bridge round**. Players keep their codes and can each make a new bridge with someone they have yet to link to. The second round starts from the graph built in the first round, and both rounds' ideas are available at the end.
 
 ## Run Pizza Model vs Laplaciano
 

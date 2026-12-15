@@ -8,7 +8,7 @@ import QRCode from 'qrcode';
 import { readyCheck } from './rounds.js';
 import { networkQuestions, validProfile, networkPreviews, measureNetwork } from './network.js';
 import {
-  startBridges, normalizeBridgeCode, normalizeIdea, bridgeEligibility,
+  startBridges, startSecondBridgeRound, normalizeBridgeCode, normalizeIdea, bridgeEligibility,
   bridgeSummary, bridgePlayerState, ideaLimit,
 } from './bridges.js';
 import { startSpread, encounterProblem, spreadEncounter, spreadState, spreadPlayer } from './spread.js';
@@ -168,6 +168,7 @@ export function createQuizServer({
         ...bridgeCache.get(bridges.links),
         source: bridges.source,
         crossTopics: bridges.crossTopics,
+        number: bridges.number ?? 1,
         count: bridges.links.length,
         seconds: Math.max(0, Math.ceil((bridges.deadline - now) / 1000)),
         ideas: bridges.showIdeas ? bridges.links.map(({ idea }) => idea) : null,
@@ -361,6 +362,8 @@ export function createQuizServer({
         saveRoom({ ...room, phase: 'bridges', round: round + 1, bridges: startBridges(room, Date.now()) });
       } else if (action === 'finish' && room.phase === 'bridges') {
         saveRoom({ ...room, phase: 'bridges-result', bridges: { ...room.bridges, pending: [] } });
+      } else if (action === 'next-round' && room.phase === 'bridges-result' && (room.bridges.number ?? 1) === 1) {
+        saveRoom({ ...room, phase: 'bridges', round: round + 1, bridges: startSecondBridgeRound(room.bridges, Date.now()) });
       } else if (['show', 'hide'].includes(action) && room.phase === 'bridges-result') {
         saveRoom({ ...room, bridges: { ...room.bridges, showIdeas: action === 'show' } });
       } else {

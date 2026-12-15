@@ -64,7 +64,7 @@ export const fallbackGraph = {
   ],
 };
 
-function graphData({ nodeCount, edges }) {
+export function graphData({ nodeCount, edges }) {
   const adjacent = Array.from({ length: nodeCount }, () => new Set());
   for (const [a, b] of edges) {
     adjacent[a].add(b);

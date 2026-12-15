@@ -203,7 +203,9 @@ function renderBridgePlayer(state) {
   const player = state.bridgePlayer;
   if (!player) return section('Build the Bridges', 'You joined after this game started. You can follow the graph on the main screen.');
   const pair = player.pair;
-  const panel = section(active ? 'Build the Bridges' : 'Bridges complete',
+  const secondRound = state.bridges.number === 2;
+  const title = active ? 'Build the Bridges' : 'Bridges complete';
+  const panel = section(secondRound ? title + ' · Round 2' : title,
     active ? 'Meet someone new and write one sentence about what you could research together.' : 'Look at the main screen for the room’s results.');
   if (active) {
     panel.append(tag('Your code · ' + player.code), element('p', '', { id: 'bridge-clock', className: 'bridge-clock' }));
@@ -474,7 +476,8 @@ function bridgeScore(parent, label, value, id) {
 function bridgeScreen(state) {
   const active = state.phase === 'bridges';
   const game = state.bridges;
-  const panel = section(active ? 'Build the Bridges' : 'What changed?',
+  const title = active ? 'Build the Bridges' : 'What changed?';
+  const panel = section(game.number === 2 ? title + ' · Round 2' : title,
     game.crossTopics ? 'Bring people from different research topics within two links of each other.'
       : 'Bring as many pairs as possible within two links of each other.');
   panel.classList.add('network-stage', 'bridge-stage');
@@ -483,16 +486,18 @@ function bridgeScreen(state) {
   if (active) {
     bridgeScore(meters, 'Remaining', '', 'bridge-clock');
     bridgeScore(meters, 'Reachable at the start', game.before + ' / ' + game.eligible);
-    bridgeScore(meters, 'New bridges', game.count);
+    bridgeScore(meters, 'New bridges', game.roundCount);
   } else {
     bridgeScore(meters, 'Before', game.before + ' / ' + game.eligible);
     bridgeScore(meters, 'After', game.after + ' / ' + game.eligible);
     bridgeScore(meters, 'Newly reachable pairs', '+' + (game.after - game.before));
-    bridgeScore(meters, 'New bridges', game.count);
+    bridgeScore(meters, 'New bridges', game.roundCount);
+    bridgeScore(meters, 'Connected components', game.componentsBefore + ' → ' + game.componentsAfter);
   }
+  if (game.number === 2) bridgeScore(meters, 'Total bridges', game.count);
   panel.append(meters);
   const layout = element('div', '', { className: game.ideas?.length ? 'bridge-reveal-layout' : '' });
-  layout.append(networkChart({ ...game.graph, spotlight: !active && game.count ? 0 : null }));
+  layout.append(networkChart({ ...game.graph, spotlight: active ? null : game.spotlightIndex }));
   if (game.ideas?.length) {
     const ideas = element('section', '', { className: 'bridge-ideas' });
     ideas.append(element('h2', 'Ideas from the room'));
@@ -501,11 +506,12 @@ function bridgeScreen(state) {
     ideas.append(list);
     layout.append(ideas);
   }
-  const caption = !active && game.count
-    ? 'New bridges are pink. The white bridge alone made ' + game.firstBridgeGain
+  const caption = !active && game.roundCount
+    ? 'The white bridge, added first this round, made ' + game.firstBridgeGain
       + (game.firstBridgeGain === 1 ? ' additional pair reachable.' : ' additional pairs reachable.')
-    : 'New bridges are highlighted in pink.';
-  panel.append(layout, element('p', caption, { className: 'bridge-source' }));
+    : 'Bridges built during the game are pink.';
+  panel.append(layout);
+  if (game.count) panel.append(element('p', caption, { className: 'bridge-source' }));
   return panel;
 }
 
@@ -649,8 +655,8 @@ function renderHost(state) {
     estimate: 'Estimates are open. Check the response count before revealing.',
     'estimate-result': 'The projector shows the distribution, the exact answer and the room’s mean.',
     'estimate-summary': 'The projector shows the results for all five questions.',
-    bridges: 'Pairs exchange codes and confirm one shared idea. You can end the game early.',
-    'bridges-result': 'Review and share the ideas, then start the final game when the room is ready.',
+    bridges: 'Pairs exchange codes and confirm one shared idea. You can end the round early.',
+    'bridges-result': 'Review how the network changed and share the ideas.',
     spread: 'Encounters run in real time on the finished bridge network.',
     'spread-result': 'The projector shows the final supporter counts.',
   };
@@ -682,20 +688,24 @@ function renderHost(state) {
   const bridgeActions = {
     network: [['Start Build the Bridges', 'start']],
     'estimate-summary': [['Start Build the Bridges', 'start']],
-    bridges: [['End bridge game', 'finish']],
+    bridges: [['End bridge round', 'finish']],
     'bridges-result': [[state.bridges?.ideas ? 'Hide ideas' : 'Show ideas on projector', state.bridges?.ideas ? 'hide' : 'show']],
   }[state.phase] ?? [];
+  if (state.phase === 'bridges-result' && state.bridges.number === 1) {
+    bridgeActions.unshift(['Start second bridge round', 'next-round']);
+  }
   for (const [label, command] of bridgeActions) {
     action(controls, label, async () => {
       await api('host/bridges' + roomQuery, { action: command, round: state.round });
       await poll();
-    }, state.phase === 'network');
+    }, state.phase === 'network' || command === 'next-round');
     if (command === 'show' && !state.bridgeIdeas.length) controls.lastChild.disabled = true;
   }
   if (state.phase === 'bridges') {
     const tally = element('p', '', { className: 'bridge-clock' });
-    tally.append(element('strong', '', { id: 'bridge-clock' }),
-      element('span', ' remaining · ' + state.bridges.count + ' confirmed · ' + state.pendingBridges + ' pending'));
+    tally.append(element('span', 'Round ' + state.bridges.number + ' · '),
+      element('strong', '', { id: 'bridge-clock' }),
+      element('span', ' remaining · ' + state.bridges.roundCount + ' confirmed · ' + state.pendingBridges + ' pending'));
     panel.append(tally);
   }
   const spreadCommand = {
@@ -723,16 +733,13 @@ function renderHost(state) {
     controls.append(link('Download ideas', '/api/host/bridge-ideas' + roomQuery));
   }
   if (state.phase === 'bridges-result') {
-    if (state.bridgeIdeas.length) {
-      const ideas = element('section', '', { className: 'bridge-ideas' });
-      ideas.append(element('h2', 'Shared ideas'));
-      const list = element('ol', '');
-      for (const { idea, participants } of state.bridgeIdeas) {
-        list.append(element('li', idea + ' — ' + participants.join(' & ')));
-      }
-      ideas.append(list);
-      panel.append(ideas);
-    }
+    const game = state.bridges;
+    const scores = element('div', '', { className: 'bridge-meters' });
+    bridgeScore(scores, 'Round', game.number);
+    bridgeScore(scores, 'Connected components', game.componentsBefore + ' → ' + game.componentsAfter);
+    bridgeScore(scores, 'New bridges', game.roundCount);
+    if (game.number === 2) bridgeScore(scores, 'Total bridges', game.count);
+    panel.append(scores);
   }
   if (state.phase === 'lobby' || state.phase === 'network') {
     const opening = state.phase === 'lobby';
@@ -757,6 +764,16 @@ function renderHost(state) {
   }
   controls.append(link('All rooms', '/host'), element('p', '', { className: 'feedback', role: 'status' }));
   panel.append(controls);
+  if (state.phase === 'bridges-result' && state.bridgeIdeas.length) {
+    const ideas = element('section', '', { className: 'bridge-ideas' });
+    ideas.append(element('h2', 'Shared ideas'));
+    const list = element('ol', '');
+    for (const { idea, participants } of state.bridgeIdeas) {
+      list.append(element('li', idea + ' — ' + participants.join(' & ')));
+    }
+    ideas.append(list);
+    panel.append(ideas);
+  }
   if (state.phase === 'network-setup') {
     panel.classList.add('host-wide');
     renderNetworkPreviews(panel, state);

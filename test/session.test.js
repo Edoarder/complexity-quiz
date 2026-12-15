@@ -7,6 +7,18 @@ import { once } from 'node:events';
 import { createQuizServer } from '../server.js';
 import { encounterProblem, spreadEncounter, spreadState } from '../spread.js';
 
+function apiClient(origin) {
+  const cookies = new Map();
+  return async (path, body) => {
+    const headers = { Cookie: [...cookies.values()].join('; ') };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const response = await fetch(origin + '/api/' + path, { method: body === undefined ? 'GET' : 'POST', headers, body: JSON.stringify(body) });
+    const set = response.headers.get('set-cookie');
+    if (set) cookies.set(set.split('=')[0], set.split(';')[0]);
+    return { status: response.status, ...(await response.json()) };
+  };
+}
+
 test('a participant resumes after leaving, a round transition, and a restart', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'complexity-test-'));
   let server;
@@ -100,22 +112,11 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   });
   const origin = 'http://127.0.0.1:' + server.address().port;
 
-  function client() {
-    const cookies = new Map();
-    return async (path, body) => {
-      const headers = { Cookie: [...cookies.values()].join('; ') };
-      if (body !== undefined) headers['Content-Type'] = 'application/json';
-      const response = await fetch(origin + '/api/' + path, { method: body === undefined ? 'GET' : 'POST', headers, body: JSON.stringify(body) });
-      const set = response.headers.get('set-cookie');
-      if (set) cookies.set(set.split('=')[0], set.split(';')[0]);
-      return { status: response.status, ...(await response.json()) };
-    };
-  }
-  const host = client();
-  const a = client();
-  const b = client();
-  const c = client();
-  const d = client();
+  const host = apiClient(origin);
+  const a = apiClient(origin);
+  const b = apiClient(origin);
+  const c = apiClient(origin);
+  const d = apiClient(origin);
   await host('host/login', { key: 'network-test-key' });
   const { code } = await host('host/rooms', {});
   const query = '?room=' + code;
@@ -309,6 +310,73 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal(outcome.phase, 'spread-result');
   assert.equal(outcome.spread.winner, adaAfter.color);
   assert.deepEqual((await host('host/bridge-ideas' + query)).ideas, [{ idea, participants: ['Ada', 'Dora'] }]);
+});
+
+test('the optional second bridge round carries over confirmed links and gives each player a new turn', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'complexity-bridges-test-'));
+  const { server } = createQuizServer({ directory, hostKey: 'bridges-test-key' });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const [host, a, b, c, d] = Array.from({ length: 5 }, () => apiClient(origin));
+  await host('host/login', { key: 'bridges-test-key' });
+  const { code } = await host('host/rooms', {});
+  const query = '?room=' + code;
+  const control = (action, round) => host('host/bridges' + query, { action, round });
+  const player = async (phone) => (await phone('player' + query)).bridgePlayer;
+  const bridge = (phone, action, round, fields) => phone('bridge' + query, { action, round, ...fields });
+  const summary = async () => (await host('host/state' + query)).bridges;
+
+  await host('host/network' + query, { action: 'open', round: 0 });
+  for (const [phone, nickname] of [[a, 'Ada'], [b, 'Bea'], [c, 'Cam'], [d, 'Dora']]) {
+    assert.equal((await phone('join' + query, { nickname })).status, 200);
+  }
+  await host('host/network' + query, { action: 'publish', round: 1, revision: 0, choice: 'fallback' });
+  assert.equal((await control('start', 1)).status, 200);
+  assert.equal((await control('next-round', 2)).status, 409);
+
+  const [ada, bea, cam, dora] = await Promise.all([a, b, c, d].map(player));
+  const firstIdea = 'Study how two communities exchange ideas.';
+  assert.equal((await bridge(a, 'propose', 2, { partner: bea.code, idea: firstIdea })).status, 200);
+  assert.equal((await bridge(b, 'confirm', 2, { proposal: (await player(b)).pair.id })).status, 200);
+  assert.equal((await bridge(c, 'propose', 2, { partner: dora.code, idea: 'An unconfirmed idea.' })).status, 200);
+  const pending = (await player(d)).pair.id;
+  assert.equal((await control('finish', 2)).status, 200);
+  assert.equal((await control('show', 2)).status, 200);
+  const first = await summary();
+  assert.deepEqual([first.number, first.componentsBefore, first.componentsAfter], [1, 4, 3]);
+  assert.deepEqual(first.ideas, [firstIdea]);
+
+  assert.equal((await control('next-round', 2)).status, 200);
+  const opened = await summary();
+  assert.deepEqual([opened.number, opened.roundCount, opened.count], [2, 0, 1]);
+  assert.deepEqual([opened.componentsBefore, opened.componentsAfter, opened.before], [3, 3, first.after]);
+  assert.ok(opened.seconds > 350);
+  assert.equal(opened.ideas, null);
+  assert.deepEqual(await player(a), { code: ada.code, pair: null });
+  assert.deepEqual(await player(d), { code: dora.code, pair: null });
+  assert.equal((await bridge(d, 'confirm', 3, { proposal: pending })).status, 409);
+  const secondIdea = 'Compare how information moves through the two groups.';
+  assert.equal((await bridge(b, 'propose', 2, { partner: cam.code, idea: secondIdea })).status, 409);
+  assert.match((await bridge(b, 'propose', 3, { partner: ada.code, idea: secondIdea })).error, /already linked/);
+  assert.equal((await bridge(b, 'propose', 3, { partner: cam.code, idea: secondIdea })).status, 200);
+  assert.equal((await bridge(c, 'confirm', 3, { proposal: (await player(c)).pair.id })).status, 200);
+  assert.match((await bridge(c, 'propose', 3, { partner: dora.code, idea: secondIdea })).error, /this round/);
+
+  assert.equal((await control('finish', 3)).status, 200);
+  assert.equal((await control('next-round', 3)).status, 409);
+  assert.equal((await control('show', 3)).status, 200);
+  const second = await summary();
+  assert.deepEqual([second.roundCount, second.count, second.spotlightIndex], [1, 2, 1]);
+  assert.deepEqual([second.componentsBefore, second.componentsAfter, second.after], [3, 2, 3]);
+  assert.deepEqual(second.ideas, [firstIdea, secondIdea]);
+  assert.equal((await host('host/spread' + query, { action: 'start', round: 3 })).status, 200);
+  assert.deepEqual((await host('host/state' + query)).spread.graph.bridges, [[0, 1], [1, 2]]);
+  assert.deepEqual((await host('host/bridge-ideas' + query)).ideas.map(({ idea }) => idea), [firstIdea, secondIdea]);
 });
 
 test('local red support can reverse a blue encounter with a neutral node', () => {
