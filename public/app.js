@@ -572,20 +572,22 @@ function bridgeScreen(state) {
   const active = state.phase === 'bridges';
   const game = state.bridges;
   const title = active ? 'Build the Bridges' : 'What changed?';
-  const panel = section(game.number === 2 ? title + ' · Round 2' : title,
-    game.crossTopics ? 'Bring people from different research topics within two links of each other.'
-      : 'Bring as many pairs as possible within two links of each other.');
+  const audience = game.crossTopics ? 'pairs from different research topics' : 'pairs of participants';
+  const explanation = active ? 'Bring as many ' + audience + ' within two links of each other as possible.'
+    : 'Of the ' + game.eligible + ' possible ' + audience
+      + ', how many were connected directly or through one other person?';
+  const panel = section(game.number === 2 ? title + ' · Round 2' : title, explanation);
   panel.classList.add('network-stage', 'bridge-stage');
   if (game.source === 'participants') panel.append(element('p', 'This graph uses the participants in the room.', { className: 'bridge-source' }));
   const meters = element('div', '', { className: 'bridge-meters' });
   if (active) {
     bridgeScore(meters, 'Remaining', '', 'bridge-clock');
-    bridgeScore(meters, 'Reachable at the start', game.before + ' / ' + game.eligible);
+    bridgeScore(meters, 'Within two links at the start', game.before + ' / ' + game.eligible);
     bridgeScore(meters, 'New bridges', game.roundCount);
   } else {
-    bridgeScore(meters, 'Before', game.before + ' / ' + game.eligible);
-    bridgeScore(meters, 'After', game.after + ' / ' + game.eligible);
-    bridgeScore(meters, 'Newly reachable pairs', '+' + (game.after - game.before));
+    bridgeScore(meters, 'Within two links before the round', game.before + ' / ' + game.eligible);
+    bridgeScore(meters, 'Within two links after the round', game.after + ' / ' + game.eligible);
+    bridgeScore(meters, 'Pairs brought within two links', '+' + (game.after - game.before));
     bridgeScore(meters, 'New bridges', game.roundCount);
     bridgeScore(meters, 'Connected components', game.componentsBefore + ' → ' + game.componentsAfter);
   }
@@ -629,7 +631,7 @@ function spreadScreen(state) {
   if (winner) {
     panel.querySelector('h1').replaceChildren(
       element('span', winner, { className: 'spread-winner-name faction-' + game.winner }),
-      element('span', ' è diventato il metodo standard di network renormalization!', { className: 'spread-winner-claim' }),
+      element('span', ' has become the standard method for network renormalization!', { className: 'spread-winner-claim' }),
     );
   }
   const scores = element('div', '', { className: 'bridge-meters spread-meters' });
