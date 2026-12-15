@@ -416,6 +416,26 @@ function networkChart(graph, focus) {
   return chart;
 }
 
+function profileCharts({ total, questions }) {
+  const grid = element('div', '', { className: 'profile-charts' });
+  for (const { label, options } of questions) {
+    const card = element('section', '', { className: 'profile-chart' });
+    const list = element('ul', '');
+    for (const option of options) {
+      const row = element('li', '');
+      const caption = element('div', '', { className: 'profile-chart-caption' });
+      caption.append(element('span', option.label), element('strong', String(option.count)));
+      const bar = element('progress', '', { max: total, value: option.count });
+      bar.setAttribute('aria-hidden', 'true');
+      row.append(caption, bar);
+      list.append(row);
+    }
+    card.append(element('h2', label), list);
+    grid.append(card);
+  }
+  return grid;
+}
+
 function estimationSummary(results) {
   const table = element('table', '', { className: 'estimate-summary' });
   const head = element('thead', '');
@@ -595,10 +615,18 @@ function renderScreen(state) {
     return;
   }
   if (state.phase === 'network') {
-    const panel = section('The Fostering network', state.network
-      ? networkChoices[state.networkSource][1] : 'The network is ready. Get your phones ready for the quiz.');
-    panel.classList.add('network-stage');
-    if (state.network) panel.append(networkChart(state.network));
+    const summary = state.profileSummary;
+    const total = summary.total;
+    const panel = section('How the room answered', total
+      ? total + (total === 1 ? ' participant answered' : ' participants answered') + ' all three questions.'
+      : 'No research answers were submitted.');
+    panel.classList.add('network-stage', 'profile-stage');
+    if (state.network) {
+      const network = element('section', '');
+      network.append(element('h2', networkChoices[state.networkSource][1]), networkChart(state.network));
+      panel.append(network);
+    }
+    if (total) panel.append(profileCharts(summary));
     panel.append(link('Join room ' + room, playerPage));
     app.replaceChildren(panel);
     return;
@@ -673,7 +701,7 @@ function renderHost(state) {
     round: 'Responses come in live. Reveal the totals when you’re ready.',
     results: 'Results are visible on the projector. Return to the lobby to run another round.',
     'network-setup': 'Compare the live previews, then choose which network to freeze. Only submitted profiles are included. “Other” does not create links.',
-    network: 'The selected network is frozen. It stays off the projector until you show it.',
+    network: 'The projector shows the room’s research answers. Start the estimation quiz when you’re ready.',
     estimate: 'Estimates are open. Check the response count before revealing.',
     'estimate-result': 'The projector shows the distribution, the exact answer and the room’s mean.',
     'estimate-summary': 'The projector shows the results for all five questions.',

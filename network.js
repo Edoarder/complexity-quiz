@@ -41,6 +41,23 @@ export function validProfile(profile) {
     && networkQuestions.every(({ id, options }) => options.some((option) => option.id === profile[id]));
 }
 
+export function summarizeProfiles(profiles) {
+  return {
+    total: profiles.length,
+    questions: networkQuestions.map(({ id, label, options }) => {
+      const counts = new Map();
+      for (const profile of profiles) {
+        const answer = profile[id];
+        counts.set(answer, (counts.get(answer) ?? 0) + 1);
+      }
+      return {
+        label,
+        options: options.map((option) => ({ label: option.label, count: counts.get(option.id) ?? 0 })),
+      };
+    }),
+  };
+}
+
 export function linkProfiles(profiles, threshold) {
   const edges = [];
   for (let a = 0; a < profiles.length; a++) {

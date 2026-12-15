@@ -79,6 +79,23 @@ select:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
 .network-chart svg { display: block; width: 100%; max-height: 60vh; }
 .graph-edges { stroke: #c9c4df; stroke-width: 1.4; opacity: .63; }
 .graph-nodes { stroke: #181637; stroke-width: .8; }
+body[data-view="screen"] main:has(.profile-stage) { padding-top: clamp(1.75rem, 5vh, 4rem); }
+.profile-charts {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem; margin: 1.35rem 0;
+}
+.profile-chart { padding: clamp(.85rem, 2vw, 1.25rem); background: var(--surface); border-radius: .85rem; }
+.profile-chart h2 { margin: 0 0 .85rem; font-size: clamp(1.15rem, 2vw, 1.45rem); }
+.profile-chart ul { display: grid; gap: .55rem; margin: 0; padding: 0; list-style: none; }
+.profile-chart-caption { display: flex; justify-content: space-between; gap: .5rem; font-size: .95rem; }
+.profile-chart-caption strong { color: var(--lime); font-variant-numeric: tabular-nums; }
+.profile-chart progress {
+  display: block; appearance: none; height: .45rem; margin-top: .22rem;
+  background: var(--line); border: 0; border-radius: 1rem; overflow: hidden;
+}
+.profile-chart progress::-webkit-progress-bar { background: var(--line); }
+.profile-chart progress::-webkit-progress-value { background: var(--lime); border-radius: 1rem; }
+.profile-chart progress::-moz-progress-bar { background: var(--lime); border-radius: 1rem; }
 .network-previews {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: 1.75rem;
 }

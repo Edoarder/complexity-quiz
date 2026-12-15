@@ -144,6 +144,7 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal((await a('profile' + query, { round: 1, profile: { topic: 'cities' } })).status, 400);
   const setup = await hostState();
   assert.equal(setup.submitted, 3);
+  assert.equal((await b('state' + query)).profileSummary, undefined);
   assert.equal(setup.previews['match-1'].stats.triangles, 1);
   assert.deepEqual(setup.previews['match-2'].graph.edges, [[0, 1]]);
   assert.equal(setup.previews['match-2'].stats.isolates, 1);
@@ -154,8 +155,20 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   const hidden = await b('state' + query);
   assert.equal(hidden.networkVisible, false);
   assert.equal(hidden.network, undefined);
+  const { profileSummary } = hidden;
+  assert.equal(profileSummary.total, 3);
+  assert.deepEqual(profileSummary.questions.map(({ label }) => label), [
+    'What do you study?', 'What methods do you use?', 'What do you work with?',
+  ]);
+  assert.deepEqual(profileSummary.questions.map(({ options }) => options.filter(({ count }) => count)), [
+    [{ label: 'Cities, mobility, transport & energy', count: 2 }, { label: 'Other', count: 1 }],
+    [{ label: 'Network analysis & graph algorithms', count: 3 }],
+    [{ label: 'Maps, mobility traces & sensor data', count: 1 }, { label: 'Other', count: 2 }],
+  ]);
+  assert.ok(profileSummary.questions.every(({ options }) => options.some(({ count }) => count === 0)));
   assert.equal((await b('player' + query)).network, undefined);
   const privateGraph = await hostState();
+  assert.equal(privateGraph.submitted, 3);
   assert.equal(privateGraph.networkVisible, false);
   assert.deepEqual(privateGraph.network, { nodeCount: 3, edges: [[0, 1]], source: 'match-2' });
   assert.equal((await b('host/network' + query, { action: 'show', round: 1 })).status, 401);
@@ -168,14 +181,19 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal((await control({ action: 'reopen', round: 1 })).status, 200);
   const reopened = await hostState();
   assert.equal(reopened.submitted, 3);
+  assert.equal((await c('state' + query)).profileSummary, undefined);
   await d('player' + query);
   await d('join' + query, { nickname: 'Dora' });
   assert.equal((await d('profile' + query, {
     round: 2, profile: { topic: 'brain', method: 'theory', material: 'equations' },
   })).status, 200);
   assert.equal((await control({ action: 'publish', round: 2, revision: reopened.revision + 1, choice: 'fallback' })).status, 200);
-  assert.equal((await c('state' + query)).networkSource, 'fallback');
-  assert.equal((await c('state' + query)).networkVisible, false);
+  const backup = await c('state' + query);
+  assert.equal(backup.networkSource, 'fallback');
+  assert.equal(backup.networkVisible, false);
+  assert.equal(backup.profileSummary.total, 4);
+  assert.ok(backup.profileSummary.questions.every(({ options }) =>
+    options.reduce((total, { count }) => total + count, 0) === 4));
   assert.equal((await control({ action: 'show', round: 2 })).status, 200);
   assert.equal((await c('state' + query)).network.nodeCount, 24);
 
@@ -184,6 +202,7 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal((await a('host/estimation' + query, { action: 'start', round: 2 })).status, 401);
   assert.equal((await estimateHost('start', 2)).status, 200);
   assert.equal((await c('state' + query)).networkVisible, false);
+  assert.equal((await c('state' + query)).profileSummary, undefined);
   assert.equal((await hostState()).network.nodeCount, 24);
   const fractionalLinks = await vote(a, 3, { links: 0.5 });
   assert.equal(fractionalLinks.status, 400);

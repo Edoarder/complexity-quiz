@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { readyCheck } from './rounds.js';
-import { networkQuestions, validProfile, networkPreviews, measureNetwork } from './network.js';
+import { networkQuestions, validProfile, summarizeProfiles, networkPreviews, measureNetwork } from './network.js';
 import {
   startBridges, startSecondBridgeRound, normalizeIdea, bridgeEligibility, pendingBridge,
   bridgeSummary, bridgePlayerState, bridgeIdeas, ideaLimit,
@@ -158,6 +158,7 @@ export function createQuizServer({
     const counts = Object.fromEntries(readyCheck.options.map(({ id }) => [id, 0]));
     for (const answer of Object.values(room.answers)) counts[answer]++;
     const collecting = room.phase === 'network-setup';
+    const profilePhase = collecting || room.phase === 'network';
     const estimating = ['estimate', 'estimate-result', 'estimate-summary'].includes(room.phase);
     const quiz = estimating ? room.estimation : null;
     const canDisplayGraph = graphDisplayPhases.has(room.phase);
@@ -172,7 +173,7 @@ export function createQuizServer({
       round: room.round,
       joined: players.length,
       online: players.filter(({ id }) => now - (presence.get(id) ?? 0) < aliveFor).length,
-      submitted: Object.keys(quiz?.votes ?? (collecting ? room.networkProfiles : room.answers)).length,
+      submitted: Object.keys(quiz?.votes ?? (profilePhase ? room.networkProfiles ?? {} : room.answers)).length,
       activity: ['round', 'results'].includes(room.phase) ? readyCheck : null,
       ...(collecting ? { questions: networkQuestions } : {}),
       ...(canDisplayGraph ? { networkVisible, networkSource: room.network.source } : {}),
@@ -264,7 +265,14 @@ export function createQuizServer({
       } : {};
       return reply(res, 200, { ...publicState(room, { forHost: true }), ...setup, ...bridgeSetup });
     }
-    if (method === 'GET' && path === '/api/state') return reply(res, 200, publicState(getRoom(code)));
+    if (method === 'GET' && path === '/api/state') {
+      const room = getRoom(code);
+      const state = publicState(room);
+      if (room.phase === 'network') {
+        state.profileSummary = summarizeProfiles(Object.values(room.networkProfiles ?? {}));
+      }
+      return reply(res, 200, state);
+    }
     if (method === 'GET' && path === '/api/qr') {
       getRoom(code);
       const target = new URL('/play?room=' + code, origin);
