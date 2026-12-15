@@ -127,6 +127,8 @@ export function spreadPlayer(game, id, players, now) {
     return [{ event, eventIndex, other: event.a === index ? event.b : event.a }];
   });
   const last = prior.at(-1);
+  const ownSide = last?.event.a === index ? 0 : 1;
+  const before = last?.event.before[ownSide];
   const played = new Set(prior.map(({ other }) => other));
   return {
     color: game.colors[index],
@@ -141,7 +143,8 @@ export function spreadPlayer(game, id, players, now) {
       name: players[game.roster[last.other]].name,
       support: last.event.support,
       winner: last.event.winner,
-      changed: last.event.before[last.event.a === index ? 0 : 1] !== last.event.winner,
+      changed: before !== last.event.winner,
+      blueBelow: before === blue || (before === neutral && last.event.before[1 - ownSide] === red),
     } : null,
   };
 }

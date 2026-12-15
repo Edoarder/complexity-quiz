@@ -816,6 +816,7 @@ function animateEncounter(state) {
   }
   encounterOverlay?.remove();
   const overlay = element('div', '', { className: 'encounter-overlay encounter-winner-' + last.winner });
+  if (last.blueBelow) overlay.classList.add('encounter-blue-below');
   overlay.setAttribute('aria-hidden', 'true');
   overlay.style.setProperty('--encounter-delay', Math.max(0, 750 - last.age) + 'ms');
   overlay.addEventListener('animationend', (event) => {

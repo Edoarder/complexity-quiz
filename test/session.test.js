@@ -291,6 +291,8 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal(adaAfter.color, beaAfter.color);
   assert.equal(adaAfter.last.winner, beaAfter.last.winner);
   assert.equal(adaAfter.last.number, beaAfter.last.number);
+  assert.equal(beaAfter.last.blueBelow, bea.color === 'blue');
+  assert.equal(adaAfter.last.blueBelow, bea.color === 'red');
   assert.ok(adaAfter.last.age >= 0);
   assert.ok(beaAfter.last.age >= 0);
   assert.deepEqual(adaAfter.last.support, { blue: 1, red: 1, neutral: 1 });
