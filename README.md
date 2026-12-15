@@ -64,6 +64,10 @@ Research option labels are maintained in `network.js`. They were informed by the
 
 ## Host it for phones on different networks
 
+For a rehearsal, connect the private GitHub repository to Render and create a Blueprint from `main`. The included `render.yaml` creates a free Node web service in Frankfurt, generates the host key, and leaves app deploys under manual control. Once the service is live, share its HTTPS homepage for **Start demo**. The host key is under **Environment** on the service dashboard.
+
+The free service sleeps after inactivity and its filesystem is temporary. For a live workshop that needs to keep room state across restarts, use an always-on service with a persistent volume and point `QUIZ_DATA_DIR` at its mount path.
+
 Deploy this repository as a **single Node web service** reachable over HTTPS. Set the build command to `npm ci`, start command to `npm start`, and health-check path to `/health`. The process listens on the platform’s `PORT`. Set these variables on the host:
 
 | Variable | Purpose |

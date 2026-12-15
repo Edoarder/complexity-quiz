@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: frs-complexity-quiz
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeployTrigger: off
+    envVars:
+      - key: QUIZ_HOST_KEY
+        generateValue: true
