@@ -80,6 +80,10 @@ Keep a single server instance for this version. Rooms, player identities, and an
 
 ## Extend the quiz
 
+After the final game, **Download all game data (JSON)** in Host controls exports the room, participant names with export-specific IDs, research profiles, graph choices, estimation votes and reveals, bridge ideas and results, and contagion encounters with UTC timestamps, local support and outcomes. The event history tracks recorded submissions, revisions and phase changes. Older rooms include surviving data and any timestamps already recorded.
+
+Graph edges and bridge endpoint indices refer to the order in `nodePlayers` or `roster`. Backup nodes have no participant IDs. Since the export includes names and individual responses, handle it as identifiable participant data.
+
 - `rounds.js` defines the ready check text and choices.
 - `estimation.js` defines the five questions, accepted answers, and anonymous vote aggregation.
 - `network.js` defines the research questions, matching rules, backup topology, and preview metrics.

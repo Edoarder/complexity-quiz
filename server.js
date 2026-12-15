@@ -13,6 +13,7 @@ import {
 } from './bridges.js';
 import { startSpread, spreadCodeCount, encounterProblem, spreadEncounter, spreadState, spreadPlayer } from './spread.js';
 import { estimateQuestions, estimateError, revealEstimates } from './estimation.js';
+import { exportGame } from './game-export.js';
 import { demoPlayers, demoProfiles, demoVotes, demoBridgeTargets, seedDemoBridges, demoReplyIdea, simulateEncounter } from './demo.js';
 
 const publicDirectory = fileURLToPath(new URL('./public/', import.meta.url));
@@ -116,15 +117,27 @@ export function createQuizServer({
   const page = readFileSync(join(publicDirectory, 'index.html'), 'utf8');
   const assetContents = new Map([...assets].map(([url, [file, type]]) => [url, [readFileSync(join(publicDirectory, file)), type]]));
 
-  function saveRoom(room) {
+  function saveRoom(room, event) {
+    const previous = demos.get(room.code)?.room ?? rooms[room.code];
+    const at = Date.now();
+    const entries = [];
+    if (event) entries.push({ ...event, at, phase: room.phase, round: room.round });
+    if (!previous || previous.phase !== room.phase || previous.round !== room.round) {
+      entries.push({
+        type: previous ? 'phase-changed' : 'room-created', at, phase: room.phase, round: room.round,
+        ...(previous ? { from: previous.phase } : {}),
+      });
+    }
+    if (entries.length) room = { ...room, history: [...(previous?.history ?? []), ...entries] };
     if (room.demo) {
       demos.get(room.code).room = room;
-      return;
+      return room;
     }
     const next = { ...rooms, [room.code]: room };
     writeFileSync(stateFile + '.tmp', JSON.stringify(next), { mode: 0o600 });
     renameSync(stateFile + '.tmp', stateFile);
     rooms = next;
+    return room;
   }
 
   function newRoom() {
@@ -143,21 +156,20 @@ export function createQuizServer({
     const now = Date.now();
     if (room.phase === 'bridges' && now >= room.bridges.deadline) {
       const completed = { ...room, phase: 'bridges-result', bridges: { ...room.bridges, pending: [] } };
-      saveRoom(completed);
-      return completed;
+      return saveRoom(completed, { type: 'bridge-round-closed', reason: 'time', bridgeRound: room.bridges.number ?? 1,
+        deadline: new Date(room.bridges.deadline).toISOString(), metrics: bridgeSummary(room.bridges) });
     }
     if (room.phase === 'bridges' && room.demo) {
       const request = room.bridges.pending.find(({ replyAt }) => replyAt <= now);
       if (request) {
         const updated = { ...room, bridges: confirmBridge(room.bridges, request, demoReplyIdea(request)) };
-        saveRoom(updated);
-        return updated;
+        return saveRoom(updated, { type: 'bridge-confirmed', pair: request.id, actor: room.bridges.roster[request.b],
+          target: room.bridges.roster[request.a], idea: demoReplyIdea(request) });
       }
     }
     if (room.phase === 'spread' && now >= room.spread.deadline) {
       const completed = { ...room, phase: 'spread-result', spread: { ...room.spread, ended: 'time' } };
-      saveRoom(completed);
-      return completed;
+      return saveRoom(completed, { type: 'contagion-expired', deadline: new Date(room.spread.deadline).toISOString() });
     }
     return room;
   }
@@ -290,6 +302,7 @@ export function createQuizServer({
       const room = { ...newRoom(), demo: true, players: demoPlayers() };
       const token = randomBytes(24).toString('hex');
       demos.set(room.code, { room, token, playerId: randomBytes(20).toString('hex'), expiresAt: now + demoLifetime });
+      saveRoom(room, { type: 'demo-started' });
       setCookie(res, 'quiz_demo', token, secure);
       return reply(res, 201, { code: room.code });
     }
@@ -314,7 +327,7 @@ export function createQuizServer({
       requireHost(req, code);
       const room = getRoom(req, code);
       if (typeof visible !== 'boolean') fail(400, 'Choose whether to show the rules.');
-      saveRoom({ ...room, rulesVisible: visible });
+      saveRoom({ ...room, rulesVisible: visible }, { type: 'rules-visibility', visible });
       return reply(res, 200, { ok: true });
     }
 
@@ -379,7 +392,8 @@ export function createQuizServer({
         if (!current && Object.keys(room.players).length >= spreadCodeCount) {
           fail(409, 'This room is full. It can hold up to ' + spreadCodeCount + ' participants.');
         }
-        saveRoom({ ...room, players: { ...room.players, [id]: { id, name } } });
+        saveRoom({ ...room, players: { ...room.players, [id]: { id, name } } },
+          { type: current ? 'name-changed' : 'player-joined', actor: id, name });
       }
       markPresent(room, id);
       return reply(res, 200, { ok: true });
@@ -397,7 +411,7 @@ export function createQuizServer({
           ...room,
           networkProfiles: { ...room.networkProfiles, [id]: profile },
           networkRevision: room.networkRevision + 1,
-        });
+        }, { type: 'research-profile', actor: id, profile });
       }
       markPresent(room, id);
       return reply(res, 200, { ok: true });
@@ -420,25 +434,32 @@ export function createQuizServer({
         if (!selected || (choice !== 'fallback' && selected.graph.nodeCount < 2)) {
           fail(400, 'Choose the backup graph or wait for at least two responses.');
         }
+        const graph = {
+          ...selected.graph,
+          source: choice,
+          nodePlayers: choice === 'fallback' ? [] : Object.keys(room.networkProfiles),
+        };
         saveRoom({
           ...room,
           phase: 'network',
           networkVisible: false,
-          network: {
-            ...selected.graph,
-            source: choice,
-            nodePlayers: choice === 'fallback' ? [] : Object.keys(room.networkProfiles),
-          },
-        });
+          network: graph,
+        }, { type: 'network-selected', choice, graph });
       } else if (action === 'reopen' && room.phase === 'network') {
         const { network, estimation, networkVisible, ...setup } = room;
         saveRoom({ ...setup, phase: 'network-setup', round: round + 1 });
       } else if (graphDisplayPhases.has(room.phase) && (action === 'show' || action === 'hide')) {
-        saveRoom({ ...room, networkVisible: action === 'show' });
+        saveRoom({ ...room, networkVisible: action === 'show' }, { type: 'network-visibility', visible: action === 'show' });
       } else {
         fail(409, 'The room has moved on. Try again.');
       }
       return reply(res, 200, { ok: true });
+    }
+    if (method === 'GET' && path === '/api/host/game-export') {
+      requireHost(req, code);
+      const room = getRoom(req, code);
+      res.setHeader('Content-Disposition', 'attachment; filename="complexity-quiz-' + code + '.json"');
+      return reply(res, 200, exportGame(room, Date.now()));
     }
     if (method === 'GET' && path === '/api/host/bridge-ideas') {
       requireHost(req, code);
@@ -459,15 +480,19 @@ export function createQuizServer({
         if (Object.keys(room.players).length < 2) fail(400, 'Wait for at least two people to join the room.');
         const game = startBridges(room, Date.now());
         const bridges = room.demo ? seedDemoBridges(game, room.players) : game;
-        saveRoom({ ...room, phase: 'bridges', round: round + 1, bridges });
+        saveRoom({ ...room, phase: 'bridges', round: round + 1, bridges },
+          { type: 'bridge-round-opened', bridgeRound: bridges.number, simulatedLinks: bridges.links });
       } else if (action === 'finish' && room.phase === 'bridges') {
-        saveRoom({ ...room, phase: 'bridges-result', bridges: { ...room.bridges, pending: [] } });
+        saveRoom({ ...room, phase: 'bridges-result', bridges: { ...room.bridges, pending: [] } },
+          { type: 'bridge-round-closed', reason: 'host', bridgeRound: room.bridges.number ?? 1, metrics: bridgeSummary(room.bridges) });
       } else if (action === 'next-round' && room.phase === 'bridges-result' && (room.bridges.number ?? 1) === 1) {
         const game = startSecondBridgeRound(room.bridges, Date.now());
         const bridges = room.demo ? seedDemoBridges(game, room.players) : game;
-        saveRoom({ ...room, phase: 'bridges', round: round + 1, bridges });
+        saveRoom({ ...room, phase: 'bridges', round: round + 1, bridges },
+          { type: 'bridge-round-opened', bridgeRound: bridges.number, simulatedLinks: bridges.links.slice(bridges.roundStart) });
       } else if (['show', 'hide'].includes(action) && room.phase === 'bridges-result') {
-        saveRoom({ ...room, bridges: { ...room.bridges, showIdeas: action === 'show' } });
+        saveRoom({ ...room, bridges: { ...room.bridges, showIdeas: action === 'show' } },
+          { type: 'bridge-ideas-visibility', visible: action === 'show' });
       } else {
         fail(409, 'The room has moved on. Try again.');
       }
@@ -487,7 +512,7 @@ export function createQuizServer({
       if (action === 'cancel') {
         if (!existing || existing.id !== proposal) fail(409, 'This proposal is no longer available.');
         const pending = game.pending.filter(({ id }) => id !== existing.id);
-        saveRoom({ ...room, bridges: { ...game, pending } });
+        saveRoom({ ...room, bridges: { ...game, pending } }, { type: 'bridge-cancelled', actor: id, pair: existing.id });
       } else if (action === 'propose' || action === 'confirm') {
         if (action === 'confirm' && (!existing || existing.id !== proposal || existing.b !== index)) {
           fail(409, 'This proposal is no longer available.');
@@ -502,7 +527,8 @@ export function createQuizServer({
         if (matches.length > 1) fail(409, 'More than one participant has that name. Ask them to choose a unique name.');
         const target = game.roster.indexOf(matches[0]);
         if (existing?.b === index && existing.a === target) {
-          saveRoom({ ...room, bridges: confirmBridge(game, existing, sentence) });
+          saveRoom({ ...room, bridges: confirmBridge(game, existing, sentence) },
+            { type: 'bridge-confirmed', actor: id, target: game.roster[target], pair: existing.id, idea: sentence });
         } else {
           if (action === 'confirm') fail(409, 'Enter the name of the person who sent this request.');
           const problem = bridgeEligibility(game, index, target);
@@ -510,7 +536,8 @@ export function createQuizServer({
           const pair = { id: randomBytes(10).toString('hex'), a: index, b: target, idea: sentence };
           if (room.players[game.roster[target]].simulated) pair.replyAt = Date.now() + 1200;
           const pending = [...game.pending, pair];
-          saveRoom({ ...room, bridges: { ...game, pending } });
+          saveRoom({ ...room, bridges: { ...game, pending } },
+            { type: 'bridge-proposed', actor: id, target: game.roster[target], pair: pair.id, idea: sentence });
         }
       } else {
         fail(400, 'Choose a bridge action.');
@@ -571,7 +598,8 @@ export function createQuizServer({
       const quiz = room.estimation;
       const error = estimateError(estimateQuestions[quiz.index], values);
       if (error) fail(400, error);
-      saveRoom({ ...room, estimation: { ...quiz, votes: { ...quiz.votes, [id]: values } } });
+      saveRoom({ ...room, estimation: { ...quiz, votes: { ...quiz.votes, [id]: values } } },
+        { type: 'estimate-submitted', actor: id, question: quiz.index + 1, values });
       markPresent(room, id);
       return reply(res, 200, { ok: true });
     }
@@ -593,7 +621,8 @@ export function createQuizServer({
         });
       } else if (action === 'reveal' && room.phase === 'estimate') {
         const result = revealEstimates(estimateQuestions[quiz.index], quiz.votes, quiz.exact);
-        saveRoom({ ...room, phase: 'estimate-result', estimation: { ...quiz, results: [...quiz.results, result] } });
+        saveRoom({ ...room, phase: 'estimate-result', estimation: { ...quiz, results: [...quiz.results, result] } },
+          { type: 'estimate-revealed', question: quiz.index + 1, votes: quiz.votes, result });
       } else if (action === 'next' && room.phase === 'estimate-result') {
         const index = quiz.index + 1;
         if (index === estimateQuestions.length) saveRoom({ ...room, phase: 'estimate-summary' });
@@ -618,7 +647,7 @@ export function createQuizServer({
       if (!/^[a-f0-9]{40}$/.test(id ?? '') || !room.players[id]) fail(401, 'Join the room before answering.');
       if (room.phase !== 'round' || room.round !== round) fail(409, 'This round has ended.');
       if (!readyCheck.options.some(({ id: value }) => value === option)) fail(400, 'Choose one of the options.');
-      saveRoom({ ...room, answers: { ...room.answers, [id]: option } });
+      saveRoom({ ...room, answers: { ...room.answers, [id]: option } }, { type: 'ready-check-answer', actor: id, option });
       markPresent(room, id);
       return reply(res, 200, { ok: true });
     }
@@ -634,7 +663,7 @@ export function createQuizServer({
         const answers = Object.fromEntries(bots.map(({ id }) => [id, 'ready']));
         saveRoom({ ...room, phase: 'round', round: room.round + 1, answers });
       }
-      if (action === 'reveal') saveRoom({ ...room, phase: 'results' });
+      if (action === 'reveal') saveRoom({ ...room, phase: 'results' }, { type: 'ready-check-revealed', votes: room.answers });
       if (action === 'lobby') saveRoom({ ...room, phase: 'lobby', answers: {} });
       return reply(res, 200, { ok: true });
     }

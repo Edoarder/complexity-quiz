@@ -899,6 +899,9 @@ function renderHost(state) {
   if (state.phase === 'bridges-result' || state.spread) {
     controls.append(link('Download ideas', '/api/host/bridge-ideas' + roomQuery));
   }
+  if (state.phase === 'spread-result') {
+    controls.append(link('Download all game data (JSON)', '/api/host/game-export' + roomQuery));
+  }
   if (state.phase === 'bridges-result') {
     const game = state.bridges;
     const scores = element('div', '', { className: 'bridge-meters' });

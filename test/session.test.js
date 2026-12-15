@@ -367,6 +367,26 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal(outcome.phase, 'spread-result');
   assert.equal(outcome.spread.winner, adaAfter.color);
   assert.deepEqual((await host('host/bridge-ideas' + query)).ideas, exportedIdeas);
+  assert.equal((await a('host/game-export' + query)).status, 401);
+  const data = await host('host/game-export' + query);
+  assert.equal(data.schemaVersion, 1);
+  assert.deepEqual(data.participants.map(({ id, name }) => [id, name]), [
+    ['P1', 'Ada'], ['P2', 'Bea'], ['P3', 'Cam'], ['P4', 'Dora'],
+  ]);
+  assert.deepEqual(data.events.filter(({ type, actor, question }) =>
+    type === 'estimate-submitted' && actor === 'P1' && question === 1).map(({ values }) => values.links), [300, 30]);
+  assert.deepEqual(data.events.find(({ type }) => type === 'estimate-revealed').votes, {
+    P1: { links: 30 }, P2: { links: 34 },
+  });
+  assert.equal(data.events.find(({ type }) => type === 'bridge-proposed').idea, idea);
+  assert.equal(data.events.find(({ type }) => type === 'bridge-confirmed').idea, replyIdea);
+  assert.equal(data.spread.encounters[0].initiator, 'P2');
+  assert.equal(data.spread.encounters[0].target, 'P1');
+  assert.equal(data.spread.encounters[0].winner, adaAfter.color);
+  assert.ok(Number.isFinite(Date.parse(data.spread.encounters[0].at)));
+  assert.ok(data.events.every(({ at }) => Number.isFinite(Date.parse(at))));
+  assert.equal(data.spread.codes, undefined);
+  assert.doesNotMatch(JSON.stringify(data), /"[a-f0-9]{40}"/);
 });
 
 test('the optional second bridge round carries over confirmed links and gives each player a new turn', async (t) => {
