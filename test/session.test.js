@@ -326,7 +326,8 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   const bea = (await b('player' + query)).spreadPlayer;
   const cam = (await c('player' + query)).spreadPlayer;
   assert.equal(ada.color, 'neutral');
-  assert.equal(ada.neighbours.length, 2);
+  assert.deepEqual(ada.neighbours.map(({ name }) => name).sort(), ['Bea', 'Dora']);
+  assert.ok(ada.neighbours.every((neighbour) => !Object.hasOwn(neighbour, 'code')));
   const dora = (await d('player' + query)).spreadPlayer;
   const spreadCodes = [ada, bea, cam, dora].map(({ code }) => code);
   assert.equal(new Set(spreadCodes).size, 4);
@@ -528,8 +529,9 @@ test('local red support can reverse a blue encounter with a neutral node', () =>
   });
   assert.deepEqual(outcome.encounters[0].support, { blue: 1, red: 2, neutral: 2 });
   assert.deepEqual(outcome.colors, ['red', 'red', 'red', 'red', 'neutral']);
-  assert.match(encounterProblem(outcome, 0, 4, 1200), /cooldown/);
-  assert.equal(encounterProblem(outcome, 0, 4, 13_000), null);
+  assert.deepEqual(outcome.cooldowns, [8000, 8000, 0, 0, 0]);
+  assert.match(encounterProblem(outcome, 0, 4, 7999), /cooldown/);
+  assert.equal(encounterProblem(outcome, 0, 4, 8000), null);
   assert.equal(outcome.ended, 'extinction');
   assert.equal(spreadState(outcome, 1000).winner, 'red');
 });

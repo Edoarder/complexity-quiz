@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 
 export const spreadDurationMs = 6 * 60 * 1000;
 export const spreadCodeCount = 100;
-const cooldownMs = 12_000;
+const cooldownMs = 7_000;
 const blue = 'blue';
 const red = 'red';
 const neutral = 'neutral';

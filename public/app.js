@@ -357,18 +357,20 @@ function renderSpreadPlayer(state) {
     panel.append(element('p', 'You have no new encounters available right now.'));
   }
 
+  panel.append(element('h2', 'Your neighbours', { className: 'spread-neighbours-title' }));
   if (player.neighbours.length) {
-    const heading = element('h2', 'Your neighbours', { className: 'spread-neighbours-title' });
     const list = element('ul', '', { className: 'spread-neighbours' });
     for (const neighbour of player.neighbours) {
       const row = element('li', '');
-      const name = neighbour.code ? neighbour.name + ' · ' + neighbour.code : neighbour.name;
+      const name = state.demo && neighbour.code ? neighbour.name + ' · ' + neighbour.code : neighbour.name;
       row.append(element('span', name), element('span', factions[neighbour.color] + (neighbour.played ? ' · played' : ''), {
         className: 'faction-' + neighbour.color,
       }));
       list.append(row);
     }
-    panel.append(heading, list);
+    panel.append(list);
+  } else {
+    panel.append(element('p', 'You have no neighbours in this network.'));
   }
   return panel;
 }
