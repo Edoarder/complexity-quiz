@@ -192,6 +192,8 @@ textarea:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
 .graph-faction-red { fill: var(--laplaciano-red); }
 .graph-faction-neutral { fill: var(--neutral-node); }
 .spread-stage h1 { font-size: clamp(2.4rem, 5vw, 4.7rem); }
+.spread-winner-name { display: block; font-size: clamp(3rem, 10vw, 8rem); }
+.spread-winner-claim { display: block; margin-top: .5rem; font-size: clamp(1.6rem, 4vw, 3.5rem); line-height: 1.08; }
 .spread-stage .graph-bridge { stroke: #c9c4df; stroke-dasharray: 4 3; stroke-width: 1.8; }
 .spread-neighbours-title { margin: 1.6rem 0 .45rem; font-size: 1.2rem; }
 .spread-neighbours { padding: 0; list-style: none; }

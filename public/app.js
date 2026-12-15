@@ -616,16 +616,22 @@ function clockText(seconds) {
 
 function spreadScreen(state) {
   const game = state.spread;
-  const title = game.ended ? (game.winner === 'tie' ? 'The two ideas drew' : factions[game.winner] + ' wins')
-    : 'Pizza Model vs Laplaciano';
+  const winner = game.ended && game.winner !== 'tie' ? factions[game.winner] : null;
   const explanations = {
     extinction: 'Only one idea remains on the network.',
     time: 'Time is up. The result is based on current supporters.',
     host: 'The host ended the game. The result is based on current supporters.',
   };
+  const title = game.ended ? winner ?? 'The two ideas drew' : 'Pizza Model vs Laplaciano';
   const panel = section(title, game.ended ? explanations[game.ended]
     : 'Meet a neighbour. The people around you influence which idea wins the encounter.');
   panel.classList.add('network-stage', 'spread-stage');
+  if (winner) {
+    panel.querySelector('h1').replaceChildren(
+      element('span', winner, { className: 'spread-winner-name faction-' + game.winner }),
+      element('span', ' è diventato il metodo standard di network renormalization!', { className: 'spread-winner-claim' }),
+    );
+  }
   const scores = element('div', '', { className: 'bridge-meters spread-meters' });
   for (const [color, label] of Object.entries(factions)) {
     bridgeScore(scores, label, game.counts[color]);
