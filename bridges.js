@@ -34,18 +34,14 @@ export function startSecondBridgeRound(game, now) {
   };
 }
 
-export function codeFor(index) {
-  return String(index + 1).padStart(3, '0');
-}
-
-export function normalizeBridgeCode(value) {
-  return typeof value === 'string' && /^\d{3}$/.test(value.trim()) ? Number(value.trim()) - 1 : -1;
-}
-
 export function normalizeIdea(value) {
   if (typeof value !== 'string') return null;
   const idea = value.trim().replace(/\s+/gu, ' ');
   return idea.length && idea.length <= ideaLimit ? idea : null;
+}
+
+export function bridgeIdeas({ idea, replyIdea }) {
+  return replyIdea && replyIdea.toLowerCase() !== idea.toLowerCase() ? [idea, replyIdea] : [idea];
 }
 
 function involves(pair, index) {
@@ -62,7 +58,7 @@ export function pendingBridge(game, index) {
 
 export function bridgeEligibility(game, a, b) {
   if (a === b || a < 0 || b < 0 || b >= game.roster.length) {
-    return 'Enter the code of another participant in this game.';
+    return 'Enter the name of another participant as they entered it when joining.';
   }
   if (roundBridges(game).some((bridge) => involves(bridge, a) || involves(bridge, b))) {
     return 'One of you has already built a bridge this round.';
@@ -130,10 +126,9 @@ export function bridgePlayerState(game, id, players, active) {
   const accepted = roundBridges(game).find((bridge) => involves(bridge, index));
   const pair = accepted ?? pending;
   return {
-    code: codeFor(index),
     pair: pair ? {
       id: pair.id,
-      idea: pair.idea,
+      ideas: bridgeIdeas(pair),
       partner: players[game.roster[pair.a === index ? pair.b : pair.a]].name,
       state: accepted ? 'accepted' : pair.a === index ? 'outgoing' : 'incoming',
     } : null,

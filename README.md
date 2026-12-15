@@ -13,12 +13,12 @@ npm start
 
 1. On the host laptop, open the **same-network host address** ending in `/host` printed by the server. It uses the laptop’s local IP. For a test with just one laptop, use `http://localhost:3000/host`.
 2. Enter the host key printed in the terminal. Create a room and select **Open projector view**.
-3. Put the projector and phones on a network that permits devices to reach the laptop. Scan the QR or open the link shown under it. A QR created from a localhost URL only works on that same laptop.
+3. Put the projector and phones on a network that permits devices to reach the laptop. Scan the QR or open the link shown under it. Join using the name you want others to call you. Names must be unique within the room. A QR created from a localhost URL only works on that same laptop.
 4. Start the ready check, reveal results, and return to the lobby to repeat. The link stays the same for all rounds in a room.
 
 ## Build the first network
 
-1. From the host console select **Open research questions**. Each phone picks one answer per question about a single project, then submits all three together.
+1. From the host console select **Open research questions**. For each question, players choose the one option closest to their research and submit all three answers together.
 2. The host sees the number of submitted profiles and three private previews. Compare the graphs with at least one match, at least two matches, and the fixed 24-node backup. Each preview includes links, density, components, largest component, isolates, and triangles.
 3. Choose **Use network** to freeze the selected graph. The host console displays the graph throughout the estimation quiz. The projector starts with the graph hidden, and the host can show or hide it explicitly. A newer submission invalidates an older preview selection. To revisit the choice, select **Reopen research questions**. Existing submissions are retained.
 4. Only submitted profiles create vertices in the live network. “Other” never counts as a match. The backup graph uses fictional anonymous vertices. Late arrivals can still join the room after the graph has been frozen.
@@ -33,16 +33,16 @@ npm start
 ## Run Build the Bridges
 
 1. From the quiz summary choose **Start Build the Bridges**. The host can also run it directly after showing a network for rehearsals. Each round lasts six minutes, or until the host chooses **End bridge round**.
-2. Players meet someone new, enter their three-digit code, and write a shared research idea in one sentence (up to 160 characters). The other player accepts on their phone. Either participant can cancel a pending request. Each player can confirm one bridge per round.
+2. Both players enter the name the other person joined with and write a short research idea (up to 160 characters). The bridge counts once both have submitted. They can enter the same idea or contribute one each. Either participant can cancel a pending request. Each player can confirm one bridge per round.
 3. Each round's results show the number of connected components before and after the round, and how many pairs went from farther apart to within two links. When the roster has two or more identified topics, the metric includes pairs with two different known topics. Players who selected **Other** can still form links and help connect people as intermediaries. With fewer than two known topics, the metric includes all pairs.
 4. The host console and projector show the live graph with confirmed bridges highlighted. The graph keeps the real links chosen in the quiz. If the quiz used the fictional backup graph, the app rebuilds a real graph with the two-match rule. The roster includes players already in the room when this game opens.
 5. The host can review the confirmed ideas, show or hide them on the projector, and download them as JSON. Ideas are displayed without names on the projector. The host export includes the pair’s nicknames.
-6. After round one, the host can choose **Start second bridge round**. Players keep their codes and can each make a new bridge with someone they have yet to link to. The second round starts from the graph built in the first round, and both rounds' ideas are available at the end.
+6. After round one, the host can choose **Start second bridge round**. Players can each make a new bridge with someone they have yet to link to. The second round starts from the graph built in the first round, and both rounds' ideas are available at the end.
 
 ## Run Pizza Model vs Laplaciano
 
 1. After Build the Bridges, show or export the research ideas if you like, then choose **Start Pizza Model vs Laplaciano**. The game uses the same players and all confirmed bridges. Two online participants in the same component start with opposing colours. The rest are neutral.
-2. Players with a colour can approach a neighbour with a different colour or a neutral neighbour, ask for their game code and enter it on their phone. Both phones show the outcome with a horizontal blue/red split that resolves to the winning colour. The split moves in opposite directions on the two phones. Each pair can play once, with a 12-second cooldown for each participant after an encounter.
+2. Players with a colour can approach a neighbour with a different colour or a neutral neighbour, ask for their two-digit game code and enter it on their phone. Codes run from 00 to 99, so the room holds up to 100 participants. Both phones show the outcome with a horizontal blue/red split that resolves to the winning colour. The split moves in opposite directions on the two phones. Each pair can play once, with a 12-second cooldown for each participant after an encounter.
 3. For each encounter, the server counts both players and their immediate neighbours once each. It draws among Pizza Model supporters (blue) and Laplaciano supporters (red) in proportion to these counts. Neutrals contribute no votes. Both participants adopt the selected colour, even when the initiator is the one who changes. The seed players follow the same rules as everyone else.
 4. The projector shows colours, supporter counts and time. The game ends after six minutes, when a colour disappears, or when the host ends it. The idea with more current supporters wins. Equal totals are a draw. The bridge ideas remain available for host download.
 

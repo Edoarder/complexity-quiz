@@ -14,6 +14,7 @@ let renderKey = '';
 let pollTimer;
 let polling = false;
 let reconnectDelay = 1500;
+let bridgeDraft;
 let spreadDraft = '';
 let lastAnimatedEncounter;
 let encounterOverlay;
@@ -118,7 +119,8 @@ function refreshCounts(state) {
 }
 
 function renderProfile(state) {
-  const panel = section('Build the network', 'Think of one research project. Pick the closest option for each question.');
+  const panel = section('Build the network',
+    'For each question, choose the one option closest to what you actually study, the methods you use, or what you work with.');
   const wrapper = element('form', '', { className: 'profile-form' });
   for (const question of state.questions) {
     const field = element('select', '', { id: question.id, name: question.id, required: true });
@@ -206,55 +208,71 @@ function renderBridgePlayer(state) {
   const secondRound = state.bridges.number === 2;
   const title = active ? 'Build the Bridges' : 'Bridges complete';
   const panel = section(secondRound ? title + ' · Round 2' : title,
-    active ? 'Meet someone new and write one sentence about what you could research together.' : 'Look at the main screen for the room’s results.');
+    active ? 'Meet someone new. Each of you enters the name the other person joined with and writes a short research idea.'
+      : 'Look at the main screen for the room’s results.');
   if (active) {
-    panel.append(tag('Your code · ' + player.code), element('p', '', { id: 'bridge-clock', className: 'bridge-clock' }));
+    panel.append(tag('Your name · ' + state.player.name), element('p', '', { id: 'bridge-clock', className: 'bridge-clock' }));
   }
   if (pair) {
     const details = element('section', '', { className: 'bridge-pair' });
-    details.append(element('h2', pair.state === 'accepted' ? 'Bridge confirmed' : 'Bridge with ' + pair.partner),
-      element('p', pair.idea, { className: 'bridge-idea' }));
+    const heading = {
+      accepted: 'Bridge confirmed with ',
+      incoming: 'Bridge request from ',
+      outgoing: 'Bridge request to ',
+    }[pair.state];
+    details.append(element('h2', heading + pair.partner));
+    for (const idea of pair.ideas) details.append(element('p', idea, { className: 'bridge-idea' }));
     if (pair.state === 'accepted') {
-      details.append(element('p', 'Your idea with ' + pair.partner + ' has been saved.'));
+      details.append(element('p', 'Your research ideas have been saved.'));
     } else {
       const controls = element('div', '', { className: 'controls' });
-      const respond = async (command) => {
-        await api('bridge' + roomQuery, { action: command, round: state.round, proposal: pair.id });
-        await poll();
-      };
-      if (pair.state === 'incoming') {
-        action(controls, 'Confirm bridge', () => respond('confirm'));
-        action(controls, 'Decline', () => respond('cancel'), true);
-      } else {
-        details.append(element('p', 'Waiting for ' + pair.partner + ' to confirm on their phone.'));
-        action(controls, 'Cancel request', () => respond('cancel'), true);
+      if (pair.state === 'outgoing') {
+        details.append(element('p', 'Waiting for ' + pair.partner + ' to enter your name and their idea.'));
       }
+      action(controls, pair.state === 'incoming' ? 'Decline' : 'Cancel request', async () => {
+        await api('bridge' + roomQuery, { action: 'cancel', round: state.round, proposal: pair.id });
+        bridgeDraft = undefined;
+        await poll();
+      }, true);
       controls.append(element('p', '', { className: 'feedback', role: 'status' }));
       details.append(controls);
     }
     panel.append(details);
-  } else if (active) {
+  }
+  const incoming = pair?.state === 'incoming';
+  if (active && (!pair || incoming)) {
     const wrapper = element('form', '', { className: 'profile-form' });
-    const code = element('input', '', {
-      id: 'bridge-code', required: true, inputMode: 'numeric', pattern: '[0-9]{3}',
-      maxLength: 3, autocomplete: 'off',
+    const draft = bridgeDraft?.round === state.round ? bridgeDraft : {};
+    const name = element('input', '', {
+      id: 'bridge-name', required: true, maxLength: 30, autocomplete: 'off', value: draft.partner ?? '',
     });
-    const idea = element('textarea', '', { id: 'bridge-idea', required: true, maxLength: 160, rows: 3 });
-    const button = element('button', 'Ask to confirm');
+    const idea = element('textarea', '', {
+      id: 'bridge-idea', required: true, maxLength: 160, rows: 3, value: draft.idea ?? '',
+    });
+    const button = element('button', incoming ? 'Confirm bridge' : 'Send bridge request');
     const status = element('p', '', { className: 'feedback', role: 'status' });
+    if (!incoming && state.bridges.crossTopics) {
+      wrapper.append(element('p', 'Choose someone with a different research topic.'));
+    }
     wrapper.append(
-      element('p', state.bridges.crossTopics ? 'Choose someone with a different research topic.' : 'Choose someone you have not linked to yet.'),
-      element('label', 'Other participant’s code', { htmlFor: code.id }), code,
+      element('label', 'Other participant’s name', { htmlFor: name.id }), name,
       element('label', 'What could you investigate together?', { htmlFor: idea.id }), idea,
-      element('small', 'One sentence, up to 160 characters. The host can show it at the end.'),
+      element('small', 'One sentence, up to 160 characters. You can both enter the same idea.'),
       button, status,
     );
+    wrapper.addEventListener('input', () => {
+      bridgeDraft = { round: state.round, partner: name.value, idea: idea.value };
+    });
     wrapper.addEventListener('submit', async (event) => {
       event.preventDefault();
       button.disabled = true;
       status.textContent = '';
       try {
-        await api('bridge' + roomQuery, { action: 'propose', round: state.round, partner: code.value, idea: idea.value });
+        await api('bridge' + roomQuery, {
+          action: incoming ? 'confirm' : 'propose', round: state.round,
+          proposal: incoming ? pair.id : undefined, partner: name.value, idea: idea.value,
+        });
+        bridgeDraft = undefined;
         await poll();
       } catch (error) {
         status.textContent = error.message;
@@ -298,7 +316,8 @@ function renderSpreadPlayer(state) {
     panel.append(element('p', 'Share your code when a coloured neighbour approaches you.'));
   } else if (canPlaySomeone) {
     form(panel, 'Neighbour’s code', {
-      maxLength: 3, pattern: '[0-9]{3}', inputMode: 'numeric', autocomplete: 'off', value: spreadDraft,
+      maxLength: player.code.length, pattern: '[0-9]{' + player.code.length + '}', inputMode: 'numeric',
+      autocomplete: 'off', value: spreadDraft,
     }, 'Play encounter', async (partner) => {
       await api('spread' + roomQuery, { round: state.round, partner });
       spreadDraft = '';
@@ -326,9 +345,12 @@ function renderSpreadPlayer(state) {
 
 function renderPlayer(state) {
   let panel;
-  if (!state.player) {
-    panel = section('Join the quiz', 'Enter a nickname to join room ' + room + '.');
-    form(panel, 'Nickname', { maxLength: 30, autocomplete: 'nickname' }, 'Join room', async (nickname) => {
+  if (!state.player || state.player.nameNeedsChange) {
+    const nameNeedsChange = state.player?.nameNeedsChange;
+    panel = section(nameNeedsChange ? 'Choose a unique name' : 'Join the quiz', nameNeedsChange
+      ? 'Someone in this room already has your name. Add your surname or an initial.'
+      : 'Use the name you want other participants to call you.');
+    form(panel, 'Your name', { maxLength: 30, autocomplete: 'nickname' }, nameNeedsChange ? 'Save name' : 'Join room', async (nickname) => {
       await api('join' + roomQuery, { nickname });
       await poll();
     });
@@ -655,7 +677,7 @@ function renderHost(state) {
     estimate: 'Estimates are open. Check the response count before revealing.',
     'estimate-result': 'The projector shows the distribution, the exact answer and the room’s mean.',
     'estimate-summary': 'The projector shows the results for all five questions.',
-    bridges: 'Pairs exchange codes and confirm one shared idea. You can end the round early.',
+    bridges: 'Both participants enter each other’s names and a research idea. You can end the round early.',
     'bridges-result': 'Review how the network changed and share the ideas.',
     spread: 'Encounters run in real time on the finished bridge network.',
     'spread-result': 'The projector shows the final supporter counts.',
@@ -867,13 +889,14 @@ async function poll() {
     const endpoint = { play: 'player', host: 'host/state', screen: 'state' }[view];
     const state = await api(endpoint + roomQuery);
     const bridgeKey = view === 'play'
-      ? [state.bridgePlayer?.pair?.id, state.bridgePlayer?.pair?.state]
+      ? [state.bridgePlayer?.pair?.id, state.bridgePlayer?.pair?.state, state.bridgePlayer?.pair?.partner]
       : [state.bridges?.count, Boolean(state.bridges?.ideas), state.pendingBridges];
     const playerSpread = state.spreadPlayer;
     const spreadKey = view === 'play'
       ? [playerSpread?.last?.number, playerSpread?.neighbours.map(({ color }) => color).join(',')]
       : [state.spread?.eventCount];
-    const key = [state.phase, state.round, Boolean(state.player), state.revision, state.networkVisible, ...bridgeKey, ...spreadKey].join('/');
+    const key = [state.phase, state.round, state.player?.name, state.player?.nameNeedsChange,
+      state.revision, state.networkVisible, ...bridgeKey, ...spreadKey].join('/');
     if (key !== renderKey) {
       if (view === 'play') renderPlayer(state);
       if (view === 'screen') renderScreen(state);

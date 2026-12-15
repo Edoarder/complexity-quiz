@@ -8,10 +8,10 @@ import QRCode from 'qrcode';
 import { readyCheck } from './rounds.js';
 import { networkQuestions, validProfile, networkPreviews, measureNetwork } from './network.js';
 import {
-  startBridges, startSecondBridgeRound, normalizeBridgeCode, normalizeIdea, bridgeEligibility,
-  bridgeSummary, bridgePlayerState, ideaLimit,
+  startBridges, startSecondBridgeRound, normalizeIdea, bridgeEligibility, pendingBridge,
+  bridgeSummary, bridgePlayerState, bridgeIdeas, ideaLimit,
 } from './bridges.js';
-import { startSpread, encounterProblem, spreadEncounter, spreadState, spreadPlayer } from './spread.js';
+import { startSpread, spreadCodeCount, encounterProblem, spreadEncounter, spreadState, spreadPlayer } from './spread.js';
 import { estimateQuestions, estimateError, revealEstimates } from './estimation.js';
 
 const publicDirectory = fileURLToPath(new URL('./public/', import.meta.url));
@@ -27,6 +27,22 @@ const aliveFor = 15_000;
 const graphDisplayPhases = new Set(['network', 'estimate', 'estimate-result']);
 const codePattern = /^[A-Z2-9]{6}$/;
 const roomAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function nameKey(value) {
+  return typeof value === 'string' ? value.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase() : '';
+}
+
+function nameOwner(players, name) {
+  const key = nameKey(name);
+  return Object.values(players).find((player) => nameKey(player.name) === key);
+}
+
+function namedBridgeIdeas(room) {
+  return room.bridges.links.flatMap((bridge) => {
+    const participants = [bridge.a, bridge.b].map((index) => room.players[room.bridges.roster[index]].name);
+    return bridgeIdeas(bridge).map((idea) => ({ idea, participants }));
+  });
+}
 
 function sameSecret(a, b) {
   const x = Buffer.from(a ?? '');
@@ -172,7 +188,7 @@ export function createQuizServer({
         number: bridges.number ?? 1,
         count: bridges.links.length,
         seconds: Math.max(0, Math.ceil((bridges.deadline - now) / 1000)),
-        ideas: bridges.showIdeas ? bridges.links.map(({ idea }) => idea) : null,
+        ideas: bridges.showIdeas ? bridges.links.flatMap(bridgeIdeas) : null,
       } } : {}),
       ...(quiz ? { estimation: {
         number: quiz.index + 1,
@@ -243,10 +259,7 @@ export function createQuizServer({
         previews: previewsFor(room),
       } : {};
       const bridgeSetup = room.phase === 'bridges' || room.phase === 'bridges-result' ? {
-        bridgeIdeas: room.bridges.links.map(({ idea, a, b }) => ({
-          idea,
-          participants: [a, b].map((index) => room.players[room.bridges.roster[index]].name),
-        })),
+        bridgeIdeas: namedBridgeIdeas(room),
         pendingBridges: room.bridges.pending.length,
       } : {};
       return reply(res, 200, { ...publicState(room, { forHost: true }), ...setup, ...bridgeSetup });
@@ -265,7 +278,7 @@ export function createQuizServer({
       if (player) presence.set(id, Date.now());
       return reply(res, 200, {
         ...publicState(room),
-        player: player ? { name: player.name } : null,
+        player: player ? { name: player.name, nameNeedsChange: nameOwner(room.players, player.name)?.id !== id } : null,
         answer: room.answers[id] ?? null,
         profile: room.networkProfiles?.[id] ?? null,
         estimate: room.phase === 'estimate' ? room.estimation.votes[id] ?? null : null,
@@ -279,11 +292,17 @@ export function createQuizServer({
       const room = getRoom(code);
       const id = identity(req, res, room, secure);
       const name = typeof nickname === 'string' ? nickname.trim() : '';
-      if (!room.players[id]) {
+      const current = room.players[id];
+      if (!current || nameOwner(room.players, current.name)?.id !== id) {
         if (name.length < 1 || name.length > 30 || /[\x00-\x1f\x7f]/.test(name)) {
-          fail(400, 'Use a nickname of 1–30 characters.');
+          fail(400, 'Enter a name of 1–30 characters.');
         }
-        if (Object.keys(room.players).length >= 300) fail(409, 'This room is full.');
+        if (nameOwner(room.players, name)) {
+          fail(409, 'That name is already taken. Try the name you go by plus your surname or an initial.');
+        }
+        if (!current && Object.keys(room.players).length >= spreadCodeCount) {
+          fail(409, 'This room is full. It can hold up to ' + spreadCodeCount + ' participants.');
+        }
         saveRoom({ ...room, players: { ...room.players, [id]: { id, name } } });
       }
       presence.set(id, Date.now());
@@ -347,9 +366,7 @@ export function createQuizServer({
       if (!['bridges-result', 'spread', 'spread-result'].includes(room.phase)) {
         fail(409, 'Finish the bridge game before exporting ideas.');
       }
-      const ideas = room.bridges.links.map(({ idea, a, b }) => ({
-        idea, participants: [a, b].map((index) => room.players[room.bridges.roster[index]].name),
-      }));
+      const ideas = namedBridgeIdeas(room);
       res.setHeader('Content-Disposition', 'attachment; filename="bridge-ideas-' + code + '.json"');
       return reply(res, 200, { room: code, ideas });
     }
@@ -381,21 +398,36 @@ export function createQuizServer({
       const game = room.bridges;
       const index = game.roster.indexOf(id);
       if (index < 0) fail(409, 'You joined after the bridge game started.');
+      const existing = pendingBridge(game, index);
 
-      if (action === 'propose') {
-        const b = normalizeBridgeCode(partner);
+      if (action === 'cancel') {
+        if (!existing || existing.id !== proposal) fail(409, 'This proposal is no longer available.');
+        const pending = game.pending.filter(({ id }) => id !== existing.id);
+        saveRoom({ ...room, bridges: { ...game, pending } });
+      } else if (action === 'propose' || action === 'confirm') {
+        if (action === 'confirm' && (!existing || existing.id !== proposal || existing.b !== index)) {
+          fail(409, 'This proposal is no longer available.');
+        }
+        if (nameOwner(room.players, room.players[id].name)?.id !== id) {
+          fail(409, 'Choose a unique name before building a bridge.');
+        }
         const sentence = normalizeIdea(idea);
         if (!sentence) fail(400, 'Write one sentence of up to ' + ideaLimit + ' characters.');
-        const problem = bridgeEligibility(game, index, b);
-        if (problem) fail(409, problem);
-        const pending = [...game.pending, { id: randomBytes(10).toString('hex'), a: index, b, idea: sentence }];
-        saveRoom({ ...room, bridges: { ...game, pending } });
-      } else if (action === 'confirm' || action === 'cancel') {
-        const pair = game.pending.find(({ id, a, b }) => id === proposal && (a === index || b === index));
-        if (!pair || (action === 'confirm' && pair.b !== index)) fail(409, 'This proposal is no longer available.');
-        const pending = game.pending.filter(({ id }) => id !== pair.id);
-        const links = action === 'confirm' ? [...game.links, pair] : game.links;
-        saveRoom({ ...room, bridges: { ...game, pending, links } });
+        const key = nameKey(partner);
+        const matches = game.roster.filter((id) => nameKey(room.players[id].name) === key);
+        if (matches.length > 1) fail(409, 'More than one participant has that name. Ask them to choose a unique name.');
+        const target = game.roster.indexOf(matches[0]);
+        if (existing?.b === index && existing.a === target) {
+          const pending = game.pending.filter(({ id }) => id !== existing.id);
+          const links = [...game.links, { ...existing, replyIdea: sentence }];
+          saveRoom({ ...room, bridges: { ...game, pending, links } });
+        } else {
+          if (action === 'confirm') fail(409, 'Enter the name of the person who sent this request.');
+          const problem = bridgeEligibility(game, index, target);
+          if (problem) fail(409, problem);
+          const pending = [...game.pending, { id: randomBytes(10).toString('hex'), a: index, b: target, idea: sentence }];
+          saveRoom({ ...room, bridges: { ...game, pending } });
+        }
       } else {
         fail(400, 'Choose a bridge action.');
       }
@@ -408,6 +440,9 @@ export function createQuizServer({
       const room = getRoom(code);
       if (room.round !== round) fail(409, 'The room has moved on. Try again.');
       if (action === 'start' && room.phase === 'bridges-result') {
+        if (room.bridges.roster.length > spreadCodeCount) {
+          fail(409, 'The idea game supports up to ' + spreadCodeCount + ' players with two-digit codes.');
+        }
         const now = Date.now();
         const online = new Set(room.bridges.roster.filter((id) => now - (presence.get(id) ?? 0) < aliveFor));
         const game = startSpread(room.bridges, online, now);

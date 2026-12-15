@@ -66,7 +66,11 @@ test('a participant resumes after leaving, a round transition, and a restart', a
   assert.equal((await firstPhone('/api/join' + query, { nickname: 'Ada' })).status, 200);
   assert.equal((await firstPhone('/api/join' + query, { nickname: 'Ada twice' })).status, 200);
   assert.equal((await secondPhone('/api/player' + query)).player, null);
-  await secondPhone('/api/join' + query, { nickname: 'Alan' });
+  const taken = await secondPhone('/api/join' + query, { nickname: '  aDA  ' });
+  assert.equal(taken.status, 409);
+  assert.match(taken.error, /already taken/);
+  assert.equal((await secondPhone('/api/player' + query)).player, null);
+  assert.equal((await secondPhone('/api/join' + query, { nickname: 'Ada L.' })).status, 200);
   assert.equal((await screen('/api/state' + query)).joined, 2);
 
   const phase = (action, round) => host('/api/host/phase' + query, { action, round });
@@ -247,22 +251,28 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal(beginning.graph.nodeCount, 4);
   assert.equal(beginning.before, 0);
   assert.equal(beginning.eligible, 2);
-  const sameTopic = (await b('player' + query)).bridgePlayer.code;
-  const partner = (await d('player' + query)).bridgePlayer.code;
+  const sameTopic = 'Bea';
+  const partner = '  dORA ';
   assert.equal((await bridge(a, 'propose', { partner: sameTopic, idea: 'Same theme.' })).status, 409);
   assert.equal((await bridge(a, 'propose', { partner, idea: ' ' })).status, 400);
   const idea = 'Test how commuter flows affect local information spread.';
   assert.equal((await bridge(a, 'propose', { partner, idea })).status, 200);
   const request = (await d('player' + query)).bridgePlayer.pair;
   assert.equal(request.state, 'incoming');
-  assert.equal(request.idea, idea);
+  assert.deepEqual(request.ideas, [idea]);
   assert.equal((await a('player' + query)).bridgePlayer.pair.state, 'outgoing');
   assert.equal((await c('player' + query)).bridgePlayer.pair, null);
   assert.equal((await bridge(a, 'confirm', { proposal: request.id })).status, 409);
   assert.equal((await bridge(c, 'propose', { partner, idea })).status, 409);
-  assert.equal((await bridge(d, 'confirm', { proposal: request.id })).status, 200);
+  assert.equal((await bridge(d, 'confirm', { proposal: request.id, partner: 'Ada' })).status, 400);
+  const replyIdea = 'Compare commuter flows with the spread of local news.';
+  assert.equal((await bridge(d, 'confirm', { proposal: request.id, partner: 'Cam', idea: replyIdea })).status, 409);
+  assert.equal((await c('state' + query)).bridges.count, 0);
+  assert.equal((await bridge(d, 'confirm', { proposal: request.id, partner: 'Ada', idea: replyIdea })).status, 200);
   assert.equal((await bridge(d, 'confirm', { proposal: request.id })).status, 409);
-  assert.equal((await a('player' + query)).bridgePlayer.pair.state, 'accepted');
+  const accepted = (await a('player' + query)).bridgePlayer.pair;
+  assert.equal(accepted.state, 'accepted');
+  assert.deepEqual(accepted.ideas, [idea, replyIdea]);
   const played = (await c('state' + query)).bridges;
   assert.equal(played.after, 2);
   assert.equal(played.ideas, null);
@@ -270,9 +280,10 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal((await bridgeHost('finish')).status, 200);
   assert.equal((await bridge(c, 'propose', { partner, idea })).status, 409);
   assert.equal((await bridgeHost('show')).status, 200);
-  assert.deepEqual((await c('state' + query)).bridges.ideas, [idea]);
+  assert.deepEqual((await c('state' + query)).bridges.ideas, [idea, replyIdea]);
   assert.equal((await c('host/bridge-ideas' + query)).status, 401);
-  assert.deepEqual((await host('host/bridge-ideas' + query)).ideas, [{ idea, participants: ['Ada', 'Dora'] }]);
+  const exportedIdeas = [idea, replyIdea].map((idea) => ({ idea, participants: ['Ada', 'Dora'] }));
+  assert.deepEqual((await host('host/bridge-ideas' + query)).ideas, exportedIdeas);
   assert.equal((await bridgeHost('hide')).status, 200);
   assert.equal((await c('state' + query)).bridges.ideas, null);
 
@@ -288,8 +299,10 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   const cam = (await c('player' + query)).spreadPlayer;
   assert.equal(ada.color, 'neutral');
   assert.equal(ada.neighbours.length, 2);
-  assert.notEqual(ada.code, bea.code);
-  assert.match(ada.code, /^[1-9][0-9]{2}$/);
+  const dora = (await d('player' + query)).spreadPlayer;
+  const spreadCodes = [ada, bea, cam, dora].map(({ code }) => code);
+  assert.equal(new Set(spreadCodes).size, 4);
+  assert.ok(spreadCodes.every((code) => /^[0-9]{2}$/.test(code)));
   assert.equal((await a('spread' + query, { round: 9, partner: bea.code })).status, 409);
   assert.equal((await b('spread' + query, { round: 9, partner: cam.code })).status, 409);
   assert.equal((await b('spread' + query, { round: 8, partner: ada.code })).status, 409);
@@ -316,7 +329,7 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   const outcome = await c('state' + query);
   assert.equal(outcome.phase, 'spread-result');
   assert.equal(outcome.spread.winner, adaAfter.color);
-  assert.deepEqual((await host('host/bridge-ideas' + query)).ideas, [{ idea, participants: ['Ada', 'Dora'] }]);
+  assert.deepEqual((await host('host/bridge-ideas' + query)).ideas, exportedIdeas);
 });
 
 test('the optional second bridge round carries over confirmed links and gives each player a new turn', async (t) => {
@@ -346,11 +359,10 @@ test('the optional second bridge round carries over confirmed links and gives ea
   assert.equal((await control('start', 1)).status, 200);
   assert.equal((await control('next-round', 2)).status, 409);
 
-  const [ada, bea, cam, dora] = await Promise.all([a, b, c, d].map(player));
   const firstIdea = 'Study how two communities exchange ideas.';
-  assert.equal((await bridge(a, 'propose', 2, { partner: bea.code, idea: firstIdea })).status, 200);
-  assert.equal((await bridge(b, 'confirm', 2, { proposal: (await player(b)).pair.id })).status, 200);
-  assert.equal((await bridge(c, 'propose', 2, { partner: dora.code, idea: 'An unconfirmed idea.' })).status, 200);
+  assert.equal((await bridge(a, 'propose', 2, { partner: 'Bea', idea: firstIdea })).status, 200);
+  assert.equal((await bridge(b, 'confirm', 2, { proposal: (await player(b)).pair.id, partner: 'Ada', idea: firstIdea })).status, 200);
+  assert.equal((await bridge(c, 'propose', 2, { partner: 'Dora', idea: 'An unconfirmed idea.' })).status, 200);
   const pending = (await player(d)).pair.id;
   assert.equal((await control('finish', 2)).status, 200);
   assert.equal((await control('show', 2)).status, 200);
@@ -364,15 +376,18 @@ test('the optional second bridge round carries over confirmed links and gives ea
   assert.deepEqual([opened.componentsBefore, opened.componentsAfter, opened.before], [3, 3, first.after]);
   assert.ok(opened.seconds > 350);
   assert.equal(opened.ideas, null);
-  assert.deepEqual(await player(a), { code: ada.code, pair: null });
-  assert.deepEqual(await player(d), { code: dora.code, pair: null });
+  assert.deepEqual(await player(a), { pair: null });
+  assert.deepEqual(await player(d), { pair: null });
   assert.equal((await bridge(d, 'confirm', 3, { proposal: pending })).status, 409);
   const secondIdea = 'Compare how information moves through the two groups.';
-  assert.equal((await bridge(b, 'propose', 2, { partner: cam.code, idea: secondIdea })).status, 409);
-  assert.match((await bridge(b, 'propose', 3, { partner: ada.code, idea: secondIdea })).error, /already linked/);
-  assert.equal((await bridge(b, 'propose', 3, { partner: cam.code, idea: secondIdea })).status, 200);
-  assert.equal((await bridge(c, 'confirm', 3, { proposal: (await player(c)).pair.id })).status, 200);
-  assert.match((await bridge(c, 'propose', 3, { partner: dora.code, idea: secondIdea })).error, /this round/);
+  assert.equal((await bridge(b, 'propose', 2, { partner: 'Cam', idea: secondIdea })).status, 409);
+  assert.match((await bridge(b, 'propose', 3, { partner: 'Ada', idea: secondIdea })).error, /already linked/);
+  const mutual = await Promise.all([
+    bridge(b, 'propose', 3, { partner: 'Cam', idea: secondIdea }),
+    bridge(c, 'propose', 3, { partner: 'Bea', idea: secondIdea }),
+  ]);
+  assert.deepEqual(mutual.map(({ status }) => status), [200, 200]);
+  assert.match((await bridge(c, 'propose', 3, { partner: 'Dora', idea: secondIdea })).error, /this round/);
 
   assert.equal((await control('finish', 3)).status, 200);
   assert.equal((await control('next-round', 3)).status, 409);

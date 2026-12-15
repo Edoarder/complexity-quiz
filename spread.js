@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 
 export const spreadDurationMs = 6 * 60 * 1000;
+export const spreadCodeCount = 100;
 const cooldownMs = 12_000;
 const blue = 'blue';
 const red = 'red';
@@ -55,7 +56,7 @@ export function startSpread(bridges, online, now) {
   colors[first] = blue;
   colors[second] = red;
 
-  const pool = Array.from({ length: 900 }, (_, index) => String(index + 100));
+  const pool = Array.from({ length: spreadCodeCount }, (_, index) => String(index).padStart(2, '0'));
   const codes = roster.map(() => {
     const index = randomInt(pool.length);
     const code = pool[index];
