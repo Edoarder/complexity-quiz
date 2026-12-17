@@ -18,6 +18,7 @@ export function startBridges(room, now) {
     deadline: now + bridgeDurationMs,
     pending: [],
     links: [],
+    hostLinks: [],
     showIdeas: false,
   };
 }
@@ -27,6 +28,7 @@ export function startSecondBridgeRound(game, now) {
     ...game,
     number: 2,
     roundStart: game.links.length,
+    roundStartHostLinks: game.hostLinks?.length ?? 0,
     deadline: now + bridgeDurationMs,
     pending: [],
     links: [...game.links],
@@ -52,6 +54,19 @@ function roundBridges(game) {
   return game.links.slice(game.roundStart ?? 0);
 }
 
+export function bridgeEdges(game) {
+  return [...game.links.map(({ a, b }) => [a, b]), ...(game.hostLinks ?? [])];
+}
+
+export function bridgeComponents(game) {
+  return graphData({ nodeCount: game.roster.length, edges: [...game.baseEdges, ...bridgeEdges(game)] }).components;
+}
+
+function hasDirectLink(game, a, b) {
+  return [...game.baseEdges, ...bridgeEdges(game)]
+    .some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+}
+
 export function pendingBridge(game, index) {
   return game.pending.find((bridge) => involves(bridge, index));
 }
@@ -64,10 +79,7 @@ export function confirmBridge(game, pair, replyIdea) {
   };
 }
 
-export function bridgeEligibility(game, a, b) {
-  if (a === b || a < 0 || b < 0 || b >= game.roster.length) {
-    return 'Enter the name of another participant as they entered it when joining.';
-  }
+function bridgeAvailability(game, a, b) {
   if (roundBridges(game).some((bridge) => involves(bridge, a) || involves(bridge, b))) {
     return 'One of you has already built a bridge this round.';
   }
@@ -75,11 +87,15 @@ export function bridgeEligibility(game, a, b) {
   if (game.crossTopics && game.topics[a] && game.topics[a] === game.topics[b]) {
     return 'Choose someone who picked a different research topic.';
   }
-  if (game.baseEdges.some(([x, y]) => (x === a && y === b) || (x === b && y === a)) ||
-      game.links.some((bridge) => involves(bridge, a) && involves(bridge, b))) {
-    return 'You are already linked. Try meeting someone new.';
-  }
   return null;
+}
+
+export function bridgeEligibility(game, a, b) {
+  if (a === b || a < 0 || b < 0 || b >= game.roster.length) {
+    return 'Enter the name of another participant as they entered it when joining.';
+  }
+  if (hasDirectLink(game, a, b)) return 'You are already linked. Try meeting someone new.';
+  return bridgeAvailability(game, a, b);
 }
 
 function reachability(game, bridges) {
@@ -105,18 +121,24 @@ function reachability(game, bridges) {
 
 export function bridgeSummary(game) {
   const bridges = game.links.map(({ a, b }) => [a, b]);
+  const hostLinks = game.hostLinks ?? [];
   const roundStart = game.roundStart ?? 0;
+  const roundHostLinks = hostLinks.length - (game.roundStartHostLinks ?? 0);
   const roundCount = bridges.length - roundStart;
-  const before = reachability(game, bridges.slice(0, roundStart));
-  const after = roundCount ? reachability(game, bridges) : before;
-  const first = roundCount > 1 ? reachability(game, bridges.slice(0, roundStart + 1)) : after;
+  const beforeEdges = [...bridges.slice(0, roundStart), ...hostLinks.slice(0, game.roundStartHostLinks ?? 0)];
+  const afterEdges = [...bridges, ...hostLinks];
+  const before = reachability(game, beforeEdges);
+  const after = roundCount || roundHostLinks ? reachability(game, afterEdges) : before;
+  const first = roundCount ? reachability(game, [...beforeEdges, bridges[roundStart]]) : before;
   return {
     graph: {
       nodeCount: game.roster.length,
       edges: game.baseEdges,
-      bridges,
+      bridges: afterEdges,
     },
     roundCount,
+    roundHostLinks,
+    hostLinkCount: hostLinks.length,
     componentsBefore: before.components,
     componentsAfter: after.components,
     before: before.reachable,
@@ -133,6 +155,14 @@ export function bridgePlayerState(game, id, players, active) {
   const pending = active ? pendingBridge(game, index) : undefined;
   const accepted = roundBridges(game).find((bridge) => involves(bridge, index));
   const pair = accepted ?? pending;
+  const secondRound = active && game.number === 2;
+  const linked = new Set([index]);
+  if (secondRound) {
+    for (const [a, b] of [...game.baseEdges, ...bridgeEdges(game)]) {
+      if (a === index) linked.add(b);
+      if (b === index) linked.add(a);
+    }
+  }
   return {
     pair: pair ? {
       id: pair.id,
@@ -140,5 +170,9 @@ export function bridgePlayerState(game, id, players, active) {
       partner: players[game.roster[pair.a === index ? pair.b : pair.a]].name,
       state: accepted ? 'accepted' : pair.a === index ? 'outgoing' : 'incoming',
     } : null,
+    ...(secondRound ? {
+      unlinked: game.roster.flatMap((id, other) => linked.has(other)
+        ? [] : [{ name: players[id].name, reason: bridgeAvailability(game, index, other) }]),
+    } : {}),
   };
 }

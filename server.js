@@ -9,9 +9,9 @@ import { readyCheck } from './rounds.js';
 import { networkQuestions, validProfile, summarizeProfiles, networkPreviews, measureNetwork } from './network.js';
 import {
   startBridges, startSecondBridgeRound, normalizeIdea, bridgeEligibility, pendingBridge, confirmBridge,
-  bridgeSummary, bridgePlayerState, bridgeIdeas, ideaLimit,
+  bridgeSummary, bridgeComponents, bridgePlayerState, bridgeIdeas, ideaLimit,
 } from './bridges.js';
-import { startSpread, spreadCodeCount, encounterProblem, spreadEncounter, spreadState, spreadPlayer } from './spread.js';
+import { startSpread, spreadCodeCount, spreadDurationMs, encounterProblem, spreadEncounter, spreadState, spreadPlayer } from './spread.js';
 import { estimateQuestions, estimateError, revealEstimates } from './estimation.js';
 import { exportGame } from './game-export.js';
 import { demoPlayers, demoProfiles, demoVotes, demoBridgeTargets, seedDemoBridges, demoReplyIdea, simulateEncounter } from './demo.js';
@@ -69,6 +69,14 @@ function reply(res, status, body, type = 'application/json; charset=utf-8') {
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
+}
+
+function spreadDeadline(now, minutes) {
+  const deadline = now + minutes * 60_000;
+  if (!Number.isSafeInteger(minutes) || minutes < 1 || deadline > 8.64e15) {
+    fail(400, 'Enter a positive whole number of minutes.');
+  }
+  return deadline;
 }
 
 async function bodyOf(req) {
@@ -203,7 +211,7 @@ export function createQuizServer({
     const includeNetwork = networkVisible || (forHost && (canDisplayGraph || room.phase === 'estimate-summary'));
     const buildingBridges = ['bridges', 'bridges-result'].includes(room.phase);
     const bridges = buildingBridges ? room.bridges : null;
-    if (bridges && !bridgeCache.has(bridges.links)) bridgeCache.set(bridges.links, bridgeSummary(bridges));
+    if (bridges && !bridgeCache.has(bridges)) bridgeCache.set(bridges, bridgeSummary(bridges));
     return {
       code: room.code,
       ...(room.demo ? { demo: true } : {}),
@@ -215,6 +223,7 @@ export function createQuizServer({
       submitted: Object.keys(quiz?.votes ?? (profilePhase ? room.networkProfiles ?? {} : room.answers)).length,
       activity: ['round', 'results'].includes(room.phase) ? readyCheck : null,
       ...(collecting ? { questions: networkQuestions } : {}),
+      ...(room.phase === 'network' ? { profileSummary: summarizeProfiles(Object.values(room.networkProfiles ?? {})) } : {}),
       ...(canDisplayGraph ? { networkVisible, networkSource: room.network.source } : {}),
       ...(includeNetwork ? { network: {
         source: room.network.source, nodeCount: room.network.nodeCount, edges: room.network.edges,
@@ -222,7 +231,7 @@ export function createQuizServer({
       results: room.phase === 'results' ? counts : null,
       ...(room.spread ? { spread: spreadState(room.spread, now) } : {}),
       ...(bridges ? { bridges: {
-        ...bridgeCache.get(bridges.links),
+        ...bridgeCache.get(bridges),
         source: bridges.source,
         crossTopics: bridges.crossTopics,
         number: bridges.number ?? 1,
@@ -334,6 +343,8 @@ export function createQuizServer({
     if (method === 'GET' && path === '/api/host/state') {
       requireHost(req, code);
       const room = getRoom(req, code);
+      const now = Date.now();
+      const participants = Object.values(room.players).map(({ id, name }) => ({ name, online: isOnline(room, id, now) }));
       const setup = room.phase === 'network-setup' ? {
         revision: room.networkRevision,
         previews: previewsFor(room),
@@ -342,15 +353,20 @@ export function createQuizServer({
         bridgeIdeas: namedBridgeIdeas(room),
         pendingBridges: room.bridges.pending.length,
       } : {};
-      return reply(res, 200, { ...publicState(room, { forHost: true }), ...setup, ...bridgeSetup });
+      if (room.phase === 'bridges-result') {
+        bridgeSetup.spreadSetup = {
+          defaultMinutes: spreadDurationMs / 60_000,
+          components: bridgeComponents(room.bridges).map((component) => component.map((index) => {
+            const id = room.bridges.roster[index];
+            return { index, name: room.players[id].name, online: isOnline(room, id, now) };
+          })),
+        };
+      }
+      return reply(res, 200, { ...publicState(room, { forHost: true }), participants, ...setup, ...bridgeSetup });
     }
     if (method === 'GET' && path === '/api/state') {
       const room = getRoom(req, code);
-      const state = publicState(room);
-      if (room.phase === 'network') {
-        state.profileSummary = summarizeProfiles(Object.values(room.networkProfiles ?? {}));
-      }
-      return reply(res, 200, state);
+      return reply(res, 200, publicState(room));
     }
     if (method === 'GET' && path === '/api/qr') {
       getRoom(req, code);
@@ -472,7 +488,7 @@ export function createQuizServer({
       return reply(res, 200, { room: code, ideas });
     }
     if (method === 'POST' && path === '/api/host/bridges') {
-      const { action, round } = await bodyOf(req);
+      const { action, round, from, to } = await bodyOf(req);
       requireHost(req, code);
       const room = getRoom(req, code);
       if (room.round !== round) fail(409, 'The room has moved on. Try again.');
@@ -490,6 +506,17 @@ export function createQuizServer({
         const bridges = room.demo ? seedDemoBridges(game, room.players) : game;
         saveRoom({ ...room, phase: 'bridges', round: round + 1, bridges },
           { type: 'bridge-round-opened', bridgeRound: bridges.number, simulatedLinks: bridges.links.slice(bridges.roundStart) });
+      } else if (action === 'add-link' && room.phase === 'bridges-result') {
+        const game = room.bridges;
+        const components = bridgeComponents(game);
+        const first = components.findIndex((component) => component.includes(from));
+        const second = components.findIndex((component) => component.includes(to));
+        if (first < 0 || second < 0 || first === second) {
+          fail(409, 'Choose two participants from different connected components.');
+        }
+        const bridges = { ...game, hostLinks: [...(game.hostLinks ?? []), [from, to]] };
+        saveRoom({ ...room, bridges }, { type: 'bridge-host-link', actor: game.roster[from], target: game.roster[to],
+          bridgeRound: game.number, metrics: bridgeSummary(bridges) });
       } else if (['show', 'hide'].includes(action) && room.phase === 'bridges-result') {
         saveRoom({ ...room, bridges: { ...room.bridges, showIdeas: action === 'show' } },
           { type: 'bridge-ideas-visibility', visible: action === 'show' });
@@ -546,7 +573,7 @@ export function createQuizServer({
       return reply(res, 200, { ok: true });
     }
     if (method === 'POST' && path === '/api/host/spread') {
-      const { action, round } = await bodyOf(req);
+      const { action, round, blueSeed, redSeed, minutes } = await bodyOf(req);
       requireHost(req, code);
       const room = getRoom(req, code);
       if (room.round !== round) fail(409, 'The room has moved on. Try again.');
@@ -556,9 +583,17 @@ export function createQuizServer({
         }
         const now = Date.now();
         const online = new Set(room.bridges.roster.filter((id) => isOnline(room, id, now)));
-        const game = startSpread(room.bridges, online, now, demos.get(code)?.playerId);
-        if (!game) fail(409, 'To start, two players in the same connected component need to be online.');
-        saveRoom({ ...room, phase: 'spread', round: round + 1, spread: game });
+        const deadline = minutes === undefined ? now + spreadDurationMs : spreadDeadline(now, minutes);
+        const game = startSpread(room.bridges, online, now, {
+          preferredId: demos.get(code)?.playerId, blueSeed, redSeed, duration: deadline - now,
+        });
+        if (!game) fail(409, 'Choose two different online players in the same connected component, or use Random.');
+        saveRoom({ ...room, phase: 'spread', round: round + 1, spread: game },
+          { type: 'contagion-started', durationMinutes: (deadline - now) / 60_000, deadline: new Date(deadline).toISOString() });
+      } else if (action === 'extend' && room.phase === 'spread') {
+        const deadline = spreadDeadline(room.spread.deadline, minutes);
+        saveRoom({ ...room, spread: { ...room.spread, deadline } },
+          { type: 'contagion-extended', addedMinutes: minutes, deadline: new Date(deadline).toISOString() });
       } else if (action === 'finish' && room.phase === 'spread') {
         saveRoom({ ...room, phase: 'spread-result', spread: { ...room.spread, ended: 'host' } });
       } else if (action === 'simulate' && room.demo && room.phase === 'spread') {

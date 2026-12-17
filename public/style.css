@@ -81,6 +81,14 @@ select:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
 .profile-form { gap: .55rem; }
 .profile-form label:not(:first-child) { margin-top: .75rem; }
 .profile-form button { margin-top: .8rem; }
+.host-game-form { margin-block: 1.5rem; }
+.host-game-form h2 { margin: 0; }
+.participant-list { list-style: none; padding: 0; }
+.participant-list li {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: .35rem 1rem; padding: .55rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.participant-list small { color: var(--muted); }
 .host-wide, .network-stage { max-width: none; }
 .network-stage h1 { font-size: clamp(2.5rem, 5vw, 4.5rem); }
 .network-stage .lede { margin-block: .75rem; }

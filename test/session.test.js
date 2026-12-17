@@ -144,6 +144,7 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal((await a('profile' + query, { round: 1, profile: { topic: 'cities' } })).status, 400);
   const setup = await hostState();
   assert.equal(setup.submitted, 3);
+  assert.deepEqual(setup.participants, ['Ada', 'Bea', 'Cam'].map((name) => ({ name, online: true })));
   assert.equal(setup.rulesVisible, true);
   assert.equal((await a('host/rules' + query, { visible: false })).status, 401);
   assert.equal((await host('host/rules' + query, { visible: 'false' })).status, 400);
@@ -164,6 +165,8 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal(hidden.networkVisible, false);
   assert.equal(hidden.network, undefined);
   const { profileSummary } = hidden;
+  assert.deepEqual((await b('player' + query)).profileSummary, profileSummary);
+  assert.equal((await b('player' + query)).participants, undefined);
   assert.equal(profileSummary.total, 3);
   assert.deepEqual(profileSummary.questions.map(({ label }) => label), [
     'What do you study?', 'What methods do you use?', 'What do you work with?',
@@ -324,11 +327,11 @@ test('a room plays the estimation, bridge and idea games on the same roster', as
   assert.equal((await c('state' + query)).bridges.ideas, null);
 
   assert.equal((await a('host/spread' + query, { action: 'start', round: 8 })).status, 401);
-  assert.equal((await host('host/spread' + query, { action: 'start', round: 8 })).status, 200);
+  assert.equal((await host('host/spread' + query, { action: 'start', round: 8, blueSeed: 1, redSeed: 3 })).status, 200);
   const started = (await c('state' + query)).spread;
   assert.deepEqual(started.counts, { blue: 1, red: 1, neutral: 2 });
   assert.deepEqual(started.graph.bridges, [[0, 3]]);
-  assert.equal(started.graph.colors[1] === 'neutral' || started.graph.colors[3] === 'neutral', false);
+  assert.deepEqual(started.graph.colors, ['neutral', 'blue', 'neutral', 'red']);
   assert.equal(started.codes, undefined);
   const ada = (await a('player' + query)).spreadPlayer;
   const bea = (await b('player' + query)).spreadPlayer;
@@ -433,8 +436,8 @@ test('the optional second bridge round carries over confirmed links and gives ea
   assert.deepEqual([opened.componentsBefore, opened.componentsAfter, opened.before], [3, 3, first.after]);
   assert.ok(opened.seconds > 350);
   assert.equal(opened.ideas, null);
-  assert.deepEqual(await player(a), { pair: null });
-  assert.deepEqual(await player(d), { pair: null });
+  assert.deepEqual(await player(a), { pair: null, unlinked: ['Cam', 'Dora'].map((name) => ({ name, reason: null })) });
+  assert.deepEqual((await player(d)).unlinked.map(({ name }) => name), ['Ada', 'Bea', 'Cam']);
   assert.equal((await bridge(d, 'confirm', 3, { proposal: pending })).status, 409);
   const secondIdea = 'Compare how information moves through the two groups.';
   assert.equal((await bridge(b, 'propose', 2, { partner: 'Cam', idea: secondIdea })).status, 409);
@@ -453,8 +456,38 @@ test('the optional second bridge round carries over confirmed links and gives ea
   assert.deepEqual([second.roundCount, second.count, second.spotlightIndex], [1, 2, 1]);
   assert.deepEqual([second.componentsBefore, second.componentsAfter, second.after], [3, 2, 3]);
   assert.deepEqual(second.ideas, [firstIdea, secondIdea]);
-  assert.equal((await host('host/spread' + query, { action: 'start', round: 3 })).status, 200);
-  assert.deepEqual((await host('host/state' + query)).spread.graph.bridges, [[0, 1], [1, 2]]);
+  const hostLink = (client, from, to) => client('host/bridges' + query, { action: 'add-link', round: 3, from, to });
+  assert.equal((await hostLink(a, 2, 3)).status, 401);
+  assert.equal((await hostLink(host, 0, 2)).status, 409);
+  assert.equal((await hostLink(host, 2, 3)).status, 200);
+  assert.equal((await hostLink(host, 2, 3)).status, 409);
+  assert.equal((await summary()).componentsAfter, 1);
+  assert.equal((await summary()).roundHostLinks, 1);
+  assert.equal((await summary()).firstBridgeGain, second.firstBridgeGain);
+  const spreadCommand = (action, round, fields) => host('host/spread' + query, { action, round, ...fields });
+  assert.equal((await spreadCommand('start', 3, { blueSeed: 0, redSeed: 0 })).status, 409);
+  assert.equal((await spreadCommand('start', 3, { minutes: 0 })).status, 400);
+  const { spreadSetup } = await host('host/state' + query);
+  assert.equal(spreadSetup.defaultMinutes, 6);
+  assert.equal(spreadSetup.components.length, 1);
+  const startTime = Date.now();
+  const clock = t.mock.method(Date, 'now', () => startTime);
+  assert.equal((await spreadCommand('start', 3, { minutes: 2, blueSeed: 0, redSeed: 3 })).status, 200);
+  const started = (await a('player' + query)).spread;
+  assert.deepEqual(started.graph.bridges, [[0, 1], [1, 2], [2, 3]]);
+  assert.deepEqual(started.graph.colors, ['blue', 'neutral', 'neutral', 'red']);
+  assert.equal(started.seconds, 120);
+  clock.mock.mockImplementation(() => startTime + 60_000);
+  assert.equal((await spreadCommand('extend', 4, { minutes: 0 })).status, 400);
+  assert.equal((await spreadCommand('extend', 4, { minutes: 3 })).status, 200);
+  assert.equal((await a('player' + query)).spread.seconds, 240);
+  clock.mock.mockImplementation(() => startTime + 300_000);
+  assert.equal((await a('player' + query)).spread.ended, 'time');
+  assert.equal((await spreadCommand('extend', 4, { minutes: 1 })).status, 409);
+  const exported = await host('host/game-export' + query);
+  assert.deepEqual(exported.bridges.hostLinks, [[2, 3]]);
+  assert.equal(exported.events.find(({ type }) => type === 'bridge-host-link').target, 'P4');
+  assert.equal(exported.events.find(({ type }) => type === 'contagion-extended').addedMinutes, 3);
   assert.deepEqual((await host('host/bridge-ideas' + query)).ideas.map(({ idea }) => idea), [firstIdea, secondIdea]);
 });
 
@@ -563,4 +596,21 @@ test('local red support can reverse a blue encounter with a neutral node', () =>
   assert.equal(encounterProblem(outcome, 0, 4, 8000), null);
   assert.equal(outcome.ended, 'extinction');
   assert.equal(spreadState(outcome, 1000).winner, 'red');
+});
+
+test('a pair can play again when their colours differ after cooldown', () => {
+  const game = {
+    colors: ['blue', 'neutral', 'red', 'red'],
+    adjacent: [[1], [0, 2], [1, 3], [2]],
+    cooldowns: [0, 0, 0, 0],
+    encounters: [],
+  };
+  const first = spreadEncounter(game, 0, 1, 1000, () => 0);
+  assert.match(encounterProblem(first, 0, 1, 8000), /same idea/);
+  assert.equal(encounterProblem(first, 2, 1, 8000), null);
+  const switched = spreadEncounter(first, 2, 1, 8000, (total) => total - 1);
+  assert.match(encounterProblem(switched, 0, 1, 14_999), /cooldown/);
+  assert.equal(encounterProblem(switched, 0, 1, 15_000), null);
+  const replayed = spreadEncounter(switched, 0, 1, 15_000, () => 0);
+  assert.deepEqual(replayed.encounters.map(({ a, b }) => [a, b]), [[0, 1], [2, 1], [0, 1]]);
 });

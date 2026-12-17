@@ -40,10 +40,12 @@ export function exportGame(room, now) {
       roundStart: bridgeGame.roundStart ?? 0,
       ...bridgeSummary(bridgeGame),
       links: bridgeGame.links,
+      hostLinks: bridgeGame.hostLinks ?? [],
     } : null,
     spread: game ? {
       roster: game.roster.map(participant),
       ...spreadState(game, now),
+      deadline: new Date(game.deadline).toISOString(),
       initialColors,
       encounters: game.encounters.map(({ at, a, b, before, winner, support }) => ({
         at: at === undefined ? null : new Date(at).toISOString(),

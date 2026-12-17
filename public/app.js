@@ -15,7 +15,9 @@ let pollTimer;
 let polling = false;
 let reconnectDelay = 1500;
 let bridgeDraft;
+let estimateDraft;
 let spreadDraft = '';
+const hostDraft = new Map();
 let lastAnimatedEncounter;
 let encounterOverlay;
 
@@ -156,7 +158,7 @@ function renderProfile(state) {
     wrapper.append(element('label', question.label, { htmlFor: field.id }), field);
   }
   const button = element('button', state.profile ? 'Update answers' : 'Submit answers');
-  const message = 'Answers saved. Look at the main screen. You can update your answers until the network is shown.';
+  const message = 'Answers saved. You can update them until the network is ready.';
   const status = element('p', state.profile ? message : '', { className: 'feedback', role: 'status' });
   wrapper.append(button, status);
   wrapper.addEventListener('submit', async (event) => {
@@ -176,7 +178,7 @@ function renderProfile(state) {
       button.disabled = false;
     }
   });
-  panel.append(wrapper, tag('Room ' + room));
+  panel.append(wrapper, tag('Room ' + room), counts());
   return panel;
 }
 
@@ -188,7 +190,8 @@ function renderEstimateVote(state) {
     const input = element('input', '', {
       id: field.id, name: field.id, type: 'text', required: true,
       inputMode: field.decimal ? 'decimal' : 'numeric', autocomplete: 'off', maxLength: 16,
-      value: state.estimate?.[field.id] ?? '',
+      value: (estimateDraft?.round === state.round ? estimateDraft.fields[field.id] : undefined)
+        ?? state.estimate?.[field.id] ?? '',
     });
     wrapper.append(element('label', field.label, { htmlFor: input.id }), input);
   }
@@ -196,6 +199,9 @@ function renderEstimateVote(state) {
   const message = 'Estimate saved. You can update it until the host reveals the result.';
   const status = element('p', state.estimate ? message : '', { className: 'feedback', role: 'status' });
   wrapper.append(button, status);
+  wrapper.addEventListener('input', () => {
+    estimateDraft = { round: state.round, fields: Object.fromEntries(new FormData(wrapper)) };
+  });
   wrapper.addEventListener('submit', async (event) => {
     event.preventDefault();
     const values = {};
@@ -210,6 +216,7 @@ function renderEstimateVote(state) {
     button.disabled = true;
     try {
       await api('estimate' + roomQuery, { round: state.round, values });
+      estimateDraft = undefined;
       status.textContent = message;
       button.textContent = 'Update estimate';
       await poll();
@@ -220,20 +227,23 @@ function renderEstimateVote(state) {
     }
   });
   panel.prepend(tag('Question ' + number + ' / ' + total));
-  panel.append(wrapper);
+  const tally = element('p', '', { className: 'estimate-tally' });
+  tally.append(element('strong', '', { id: 'submitted' }), element('span', ' estimates submitted'));
+  panel.append(wrapper, tally);
+  if (state.network) panel.append(networkChart(state.network, state.estimation.focus));
   return panel;
 }
 
 function renderBridgePlayer(state) {
   const active = state.phase === 'bridges';
   const player = state.bridgePlayer;
-  if (!player) return section('Build the Bridges', 'You joined after this game started. You can follow the graph on the main screen.');
+  if (!player) return bridgeScreen(state);
   const pair = player.pair;
   const secondRound = state.bridges.number === 2;
-  const title = active ? 'Build the Bridges' : 'Bridges complete';
-  const panel = section(secondRound ? title + ' · Round 2' : title,
-    active ? 'Meet someone new. Each of you enters the name the other person joined with and writes a short research idea.'
-      : 'Look at the main screen for the room’s results.');
+  const panel = active
+    ? section(secondRound ? 'Build the Bridges · Round 2' : 'Build the Bridges',
+      'Meet someone new. Each of you enters the name the other person joined with and writes a short research idea.')
+    : bridgeScreen(state);
   if (active) {
     panel.append(tag('Your name · ' + state.player.name), element('p', '', { id: 'bridge-clock', className: 'bridge-clock' }));
   }
@@ -278,7 +288,7 @@ function renderBridgePlayer(state) {
     if (!incoming && state.bridges.crossTopics) {
       wrapper.append(element('p', 'Choose someone with a different research topic.'));
     }
-    if (!incoming && state.demoPartners?.length) {
+    if (!incoming && !secondRound && state.demoPartners?.length) {
       wrapper.append(element('p', 'Available demo partners · ' + state.demoPartners.join(', ')));
     }
     wrapper.append(
@@ -309,6 +319,31 @@ function renderBridgePlayer(state) {
     });
     panel.append(wrapper);
   }
+  if (player.unlinked) {
+    const list = element('ul', '', { className: 'participant-list' });
+    for (const { name, reason } of player.unlinked) {
+      const row = element('li', '');
+      if (!reason) {
+        const button = element('button', name, { className: 'secondary' });
+        button.addEventListener('click', () => {
+          const field = panel.querySelector('#bridge-name');
+          field.value = name;
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+          panel.querySelector('#bridge-idea').focus();
+        });
+        row.append(button);
+      } else {
+        row.append(element('span', name), element('small', reason));
+      }
+      list.append(row);
+    }
+    panel.append(element('h2', 'People you aren’t linked to', { className: 'spread-neighbours-title' }),
+      player.unlinked.length ? list : element('p', 'You already have a direct link to everyone.'));
+  }
+  if (active) {
+    panel.append(element('h2', 'Room network', { className: 'spread-neighbours-title' }),
+      element('p', bridgeGoal(state.bridges)), element('div', '', { id: 'player-room-overview' }));
+  }
   return panel;
 }
 
@@ -317,11 +352,10 @@ const factions = { blue: 'Pizza Model', red: 'Laplaciano', neutral: 'Neutral' };
 function renderSpreadPlayer(state) {
   const active = state.phase === 'spread';
   const player = state.spreadPlayer;
-  if (!player) return section('Pizza Model vs Laplaciano', 'You can follow the game on the main screen.');
+  if (!player) return spreadScreen(state);
   const prompt = state.demo ? 'Enter a code from your neighbours list to play an encounter.'
     : 'Ask a neighbour for their code in person. Both of you will see the outcome.';
-  const panel = section(active ? 'Pizza Model vs Laplaciano' : 'The final result', active ? prompt
-    : (state.spread.winner === 'tie' ? 'The two ideas drew.' : factions[state.spread.winner] + ' wins.'));
+  const panel = active ? section('Pizza Model vs Laplaciano', prompt) : spreadScreen(state);
 
   panel.append(element('p', factions[player.color], { className: 'faction-label faction-' + player.color }));
   if (player.last) {
@@ -339,7 +373,7 @@ function renderSpreadPlayer(state) {
   if (!active) return panel;
 
   panel.append(tag('Your code · ' + player.code), element('p', '', { id: 'spread-timing', className: 'bridge-clock' }));
-  const canPlaySomeone = player.neighbours.some((neighbour) => !neighbour.played && neighbour.color !== player.color);
+  const canPlaySomeone = player.neighbours.some((neighbour) => neighbour.color !== player.color);
   if (player.color === 'neutral') {
     panel.append(element('p', state.demo ? 'Use Simulate an encounter in Host controls to let a coloured neighbour play.'
       : 'Share your code when a coloured neighbour approaches you.'));
@@ -354,7 +388,7 @@ function renderSpreadPlayer(state) {
     });
     panel.querySelector('#entry').addEventListener('input', (event) => { spreadDraft = event.target.value; });
   } else {
-    panel.append(element('p', 'You have no new encounters available right now.'));
+    panel.append(element('p', 'You have no encounters available right now.'));
   }
 
   panel.append(element('h2', 'Your neighbours', { className: 'spread-neighbours-title' }));
@@ -367,7 +401,7 @@ function renderSpreadPlayer(state) {
       const dot = element('span', '', { className: 'spread-neighbour-dot faction-' + neighbour.color });
       dot.setAttribute('aria-hidden', 'true');
       identity.append(dot, element('span', name));
-      row.append(identity, element('span', factions[neighbour.color] + (neighbour.played ? ' · played' : ''), {
+      row.append(identity, element('span', factions[neighbour.color], {
         className: 'faction-' + neighbour.color,
       }));
       list.append(row);
@@ -376,6 +410,8 @@ function renderSpreadPlayer(state) {
   } else {
     panel.append(element('p', 'You have no neighbours in this network.'));
   }
+  panel.append(element('h2', 'Room network', { className: 'spread-neighbours-title' }));
+  panel.append(element('div', '', { id: 'player-room-overview' }));
   return panel;
 }
 
@@ -392,12 +428,11 @@ function renderPlayer(state) {
     });
   } else if (state.phase === 'lobby') {
     panel = section('You’re in, ' + state.player.name + '.', 'Leave this page open. Your next activity will appear here.');
-    panel.append(tag('Room ' + room));
+    panel.append(tag('Room ' + room), counts());
   } else if (state.phase === 'network-setup') {
     panel = renderProfile(state);
   } else if (state.phase === 'network') {
-    panel = section('Network ready', 'Stay in the room for the quiz.');
-    panel.append(tag('Room ' + room));
+    panel = profileScreen(state);
   } else if (state.spread) {
     panel = renderSpreadPlayer(state);
   } else if (state.bridges) {
@@ -405,17 +440,12 @@ function renderPlayer(state) {
   } else if (state.phase === 'estimate') {
     panel = renderEstimateVote(state);
   } else if (state.phase === 'estimate-result') {
-    const { question, number, total } = state.estimation;
-    panel = section(question.title);
-    panel.classList.add('estimate-player-result');
-    panel.prepend(tag('Question ' + number + ' / ' + total));
-    panel.append(estimationReadings(state, true));
+    panel = estimationScreen(state, true);
   } else if (state.phase === 'estimate-summary') {
-    panel = section('Quiz complete', 'See how the room did on the main screen.');
-    panel.append(tag('Room ' + room));
+    panel = estimationScreen(state, true);
   } else if (state.phase === 'results') {
-    panel = section('Responses are in', 'Look at the main screen. You’ll stay in the room for the next activity.');
-    panel.append(tag('Room ' + room));
+    panel = section('Ready check results', 'Responses from the room');
+    panel.append(tag('Room ' + room), counts(), readyResults(state));
   } else {
     panel = section(state.activity.title, state.activity.prompt);
     const options = element('div', '', { className: 'options' });
@@ -427,7 +457,7 @@ function renderPlayer(state) {
       options.lastChild.dataset.option = option.id;
     }
     options.append(element('p', '', { className: 'feedback', role: 'status' }));
-    panel.append(options, element('p', '', { id: 'answer-status', role: 'status' }), tag('Room ' + room));
+    panel.append(options, element('p', '', { id: 'answer-status', role: 'status' }), tag('Room ' + room), counts());
   }
   app.replaceChildren(panel);
 }
@@ -522,12 +552,11 @@ function estimationReadings(state, personal = false) {
     const rows = [
       ['Exact value', formatExact(result.exact), 'exact'],
       ['Room mean', formatEstimate(result.mean), 'mean'],
+      ['Mean vs exact', formatGap(result.difference), 'gap'],
     ];
     if (estimate !== null) {
       rows.push(['Your estimate', String(estimate), 'personal'],
         ['Distance from exact', formatGap(estimate - result.exact), 'gap']);
-    } else if (!personal) {
-      rows.push(['Mean vs exact', formatGap(result.difference), 'gap']);
     }
     const measures = element('dl', '', { className: 'estimate-measures' });
     for (const [label, value, style] of rows) {
@@ -542,27 +571,29 @@ function estimationReadings(state, personal = false) {
   return readings;
 }
 
-function estimationScreen(state) {
+function estimationScreen(state, personal = false) {
   const { question, number, total, reveal, focus, summary } = state.estimation;
   const panel = section(summary ? 'How close did we get?' : question.title,
     summary ? 'Room estimates on the frozen network' : question.prompt);
   panel.classList.add('network-stage', 'estimation-stage');
+  if (personal && reveal) panel.classList.add('estimate-player-result');
   if (summary) {
     panel.append(estimationSummary(summary));
     return panel;
   }
 
   panel.prepend(tag('Question ' + number + ' / ' + total));
-  const layout = element('div', '', { className: reveal && state.network ? 'estimate-layout has-reveal' : 'estimate-layout' });
+  const layout = element('div', '', { className: reveal && state.network && !personal ? 'estimate-layout has-reveal' : 'estimate-layout' });
   if (state.network) layout.append(networkChart(state.network, focus));
   if (reveal) {
-    layout.append(estimationReadings(state));
+    layout.append(estimationReadings(state, personal));
   } else {
     const tally = element('p', '', { className: 'estimate-tally' });
     tally.append(element('strong', String(state.submitted), { id: 'submitted' }), element('span', ' estimates submitted'));
     panel.append(tally);
   }
-  panel.append(layout, link('Join room ' + room, playerPage));
+  panel.append(layout);
+  if (!personal) panel.append(link('Join room ' + room, playerPage));
   return panel;
 }
 
@@ -572,20 +603,32 @@ function bridgeScore(parent, label, value, id) {
   parent.append(block);
 }
 
+function bridgeGoal(game) {
+  const audience = game.crossTopics ? 'pairs from different research topics' : 'pairs of participants';
+  return 'Bring as many ' + audience + ' within two links of each other as possible.';
+}
+
 function bridgeScreen(state) {
   const active = state.phase === 'bridges';
   const game = state.bridges;
   const title = active ? 'Build the Bridges' : 'What changed?';
   const audience = game.crossTopics ? 'pairs from different research topics' : 'pairs of participants';
-  const explanation = active ? 'Bring as many ' + audience + ' within two links of each other as possible.'
+  const explanation = active ? bridgeGoal(game)
     : 'Of the ' + game.eligible + ' possible ' + audience
       + ', how many were connected directly or through one other person?';
   const panel = section(game.number === 2 ? title + ' · Round 2' : title, explanation);
   panel.classList.add('network-stage', 'bridge-stage');
+  appendBridgeOverview(panel, state);
+  return panel;
+}
+
+function appendBridgeOverview(panel, state, hasClock = false) {
+  const active = state.phase === 'bridges';
+  const game = state.bridges;
   if (game.source === 'participants') panel.append(element('p', 'This graph uses the participants in the room.', { className: 'bridge-source' }));
   const meters = element('div', '', { className: 'bridge-meters' });
   if (active) {
-    bridgeScore(meters, 'Remaining', '', 'bridge-clock');
+    if (!hasClock) bridgeScore(meters, 'Remaining', '', 'bridge-clock');
     bridgeScore(meters, 'Within two links at the start', game.before + ' / ' + game.eligible);
     bridgeScore(meters, 'New bridges', game.roundCount);
   } else {
@@ -595,6 +638,7 @@ function bridgeScreen(state) {
     bridgeScore(meters, 'New bridges', game.roundCount);
     bridgeScore(meters, 'Connected components', game.componentsBefore + ' → ' + game.componentsAfter);
   }
+  if (game.roundHostLinks) bridgeScore(meters, 'Links added by the host', game.roundHostLinks);
   if (game.number === 2) bridgeScore(meters, 'Total bridges', game.count);
   panel.append(meters);
   const layout = element('div', '', { className: game.ideas?.length ? 'bridge-reveal-layout' : '' });
@@ -610,10 +654,9 @@ function bridgeScreen(state) {
   const caption = !active && game.roundCount
     ? 'The white bridge, added first this round, made ' + game.firstBridgeGain
       + (game.firstBridgeGain === 1 ? ' additional pair reachable.' : ' additional pairs reachable.')
-    : 'Bridges built during the game are pink.';
+    : 'Links added during the game are pink.';
   panel.append(layout);
-  if (game.count) panel.append(element('p', caption, { className: 'bridge-source' }));
-  return panel;
+  if (game.count || game.hostLinkCount) panel.append(element('p', caption, { className: 'bridge-source' }));
 }
 
 function clockText(seconds) {
@@ -638,15 +681,19 @@ function spreadScreen(state) {
       element('span', ' has become the standard method for network renormalization!', { className: 'spread-winner-claim' }),
     );
   }
+  appendSpreadOverview(panel, game);
+  return panel;
+}
+
+function appendSpreadOverview(panel, game, hasClock = false) {
   const scores = element('div', '', { className: 'bridge-meters spread-meters' });
   for (const [color, label] of Object.entries(factions)) {
     bridgeScore(scores, label, game.counts[color]);
     scores.lastChild.classList.add('faction-' + color);
   }
-  if (!game.ended) bridgeScore(scores, 'Remaining', clockText(game.seconds), 'spread-timing');
+  if (!game.ended && !hasClock) bridgeScore(scores, 'Remaining', clockText(game.seconds), 'spread-timing');
   bridgeScore(scores, 'Encounters', game.eventCount);
   panel.append(scores, networkChart(game.graph));
-  return panel;
 }
 
 function refreshSpreadTimer(state) {
@@ -666,6 +713,35 @@ function refreshBridgeTimer(state) {
   if (clock.textContent !== stamp) clock.textContent = stamp;
 }
 
+function profileScreen(state) {
+  const summary = state.profileSummary;
+  const total = summary.total;
+  const panel = section('How the room answered', total
+    ? total + (total === 1 ? ' participant answered' : ' participants answered') + ' all three questions.'
+    : 'No research answers were submitted.');
+  panel.classList.add('network-stage', 'profile-stage');
+  if (state.network) {
+    const network = element('section', '');
+    network.append(element('h2', networkChoices[state.networkSource][1]), networkChart(state.network));
+    panel.append(network);
+  }
+  if (total) panel.append(profileCharts(summary));
+  return panel;
+}
+
+function readyResults(state) {
+  const summary = element('ul', '', { className: 'results' });
+  for (const option of state.activity.options) {
+    const row = element('li', '');
+    const quantity = state.results[option.id];
+    const meter = element('progress', '', { max: Math.max(state.submitted, 1), value: quantity });
+    meter.setAttribute('aria-label', option.label);
+    row.append(element('span', option.label), meter, element('strong', String(quantity)));
+    summary.append(row);
+  }
+  return summary;
+}
+
 function renderScreen(state) {
   if (state.spread) {
     app.replaceChildren(spreadScreen(state));
@@ -680,18 +756,7 @@ function renderScreen(state) {
     return;
   }
   if (state.phase === 'network') {
-    const summary = state.profileSummary;
-    const total = summary.total;
-    const panel = section('How the room answered', total
-      ? total + (total === 1 ? ' participant answered' : ' participants answered') + ' all three questions.'
-      : 'No research answers were submitted.');
-    panel.classList.add('network-stage', 'profile-stage');
-    if (state.network) {
-      const network = element('section', '');
-      network.append(element('h2', networkChoices[state.networkSource][1]), networkChart(state.network));
-      panel.append(network);
-    }
-    if (total) panel.append(profileCharts(summary));
+    const panel = profileScreen(state);
     panel.append(link('Join room ' + room, playerPage));
     app.replaceChildren(panel);
     return;
@@ -707,18 +772,7 @@ function renderScreen(state) {
   const panel = section(...headings[state.phase]);
   panel.classList.add('screen-copy');
   panel.append(tag('Room ' + room), counts());
-  if (state.phase === 'results') {
-    const summary = element('ul', '', { className: 'results' });
-    for (const option of state.activity.options) {
-      const row = element('li', '');
-      const quantity = state.results[option.id];
-      const meter = element('progress', '', { max: Math.max(state.submitted, 1), value: quantity });
-      meter.setAttribute('aria-label', option.label);
-      row.append(element('span', option.label), meter, element('strong', String(quantity)));
-      summary.append(row);
-    }
-    panel.append(summary);
-  }
+  if (state.phase === 'results') panel.append(readyResults(state));
   layout.append(panel);
   if (!state.demo) {
     const joinPanel = element('aside', '', { className: 'qr-card' });
@@ -783,7 +837,8 @@ const gameRules = {
     'Two players start with different ideas. Everyone else starts neutral.',
     'If you have a colour, ask a neutral or differently coloured neighbour for their code and enter it.',
     'Local support changes the odds. Both players take the winning colour and wait 7 seconds before another encounter.',
-    'The idea with the most supporters at the end wins.',
+    'You can meet the same neighbour again if you have different colours.',
+    'The game ends when one idea disappears or time runs out. The idea with the most supporters wins.',
   ],
 };
 
@@ -807,21 +862,97 @@ function refreshGameRules(state) {
   (intro?.classList.contains('lede') ? intro : heading).after(card);
 }
 
+function hostGameForm(panel, state, title, buttonText, command, fields, submit) {
+  const wrapper = element('form', '', { className: 'profile-form host-game-form' });
+  wrapper.append(element('h2', title));
+  const draftKey = state.round + '/' + command;
+  const draft = hostDraft.get(draftKey);
+  for (const [label, field] of fields) {
+    if (draft?.[field.name] !== undefined) field.value = draft[field.name];
+    wrapper.append(element('label', label, { htmlFor: field.id }), field);
+  }
+  const button = element('button', buttonText);
+  const status = element('p', '', { className: 'feedback', role: 'status' });
+  wrapper.append(button, status);
+  wrapper.addEventListener('input', () => hostDraft.set(draftKey, Object.fromEntries(new FormData(wrapper))));
+  wrapper.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    status.textContent = '';
+    try {
+      await submit(Object.fromEntries(new FormData(wrapper)));
+      hostDraft.delete(draftKey);
+      await poll();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  panel.append(wrapper);
+}
+
+function participantSelect(id, components, random = false) {
+  const select = element('select', '', { id, name: id, required: !random });
+  select.append(element('option', random ? 'Random' : 'Choose a participant', { value: '' }));
+  for (const [index, component] of components.entries()) {
+    const candidates = random ? component.filter(({ online }) => online) : component;
+    if (random && candidates.length < 2) continue;
+    const group = element('optgroup', '', { label: 'Component ' + (index + 1) });
+    for (const player of candidates) group.append(element('option', player.name, { value: String(player.index) }));
+    select.append(group);
+  }
+  return select;
+}
+
+function hostSpreadSetup(panel, state) {
+  const { components, defaultMinutes } = state.spreadSetup;
+  if (components.length > 1) {
+    hostGameForm(panel, state, 'Connect two components', 'Add link', 'add-link', [
+      ['First participant', participantSelect('from', components)],
+      ['Second participant', participantSelect('to', components)],
+    ], ({ from, to }) => api('host/bridges' + roomQuery, {
+      action: 'add-link', round: state.round, from: Number(from), to: Number(to),
+    }));
+  }
+  const optionalSeed = (value) => value === '' || value === undefined ? undefined : Number(value);
+  hostGameForm(panel, state, 'Set up the idea game', 'Start Pizza Model vs Laplaciano', 'start-spread', [
+    ['Pizza Model’s first supporter (blue)', participantSelect('blue-seed', components, true)],
+    ['Laplaciano’s first supporter (red)', participantSelect('red-seed', components, true)],
+    ['Time limit (minutes)', element('input', '', { id: 'duration', name: 'duration', type: 'number', min: 1,
+      required: true, value: defaultMinutes })],
+  ], (values) => api('host/spread' + roomQuery, { action: 'start', round: state.round,
+    blueSeed: optionalSeed(values['blue-seed']), redSeed: optionalSeed(values['red-seed']), minutes: Number(values.duration) }));
+}
+
+function hostRoster(state) {
+  const roster = element('section', '');
+  const list = element('ul', '', { className: 'participant-list' });
+  for (const { name, online } of state.participants) {
+    const item = element('li', '');
+    item.append(element('span', name), element('small', online ? 'Online' : 'Offline'));
+    list.append(item);
+  }
+  roster.append(element('h2', 'Participants (' + state.joined + ')'),
+    state.joined ? list : element('p', 'Waiting for participants to join.'));
+  return roster;
+}
+
 function renderHost(state) {
   const explanation = {
     lobby: state.demo ? 'Eight simulated players are ready. Open Player view to join, then open the research questions here.'
-      : 'Open the projector view and let everyone join. Start when the room is ready.',
+      : 'Share the room link and start when everyone is ready.',
     round: 'Responses come in live. Reveal the totals when you’re ready.',
-    results: 'Results are visible on the projector. Return to the lobby to run another round.',
+    results: 'Return to the lobby to run another round.',
     'network-setup': 'Compare the live previews, then choose which network to freeze. Only submitted profiles are included. “Other” does not create links.',
-    network: 'The projector shows the room’s research answers. Start the estimation quiz when you’re ready.',
+    network: 'The room can see the research answers. Start the estimation quiz when you’re ready.',
     estimate: 'Estimates are open. Check the response count before revealing.',
-    'estimate-result': 'The projector shows the distribution, the exact answer and the room’s mean.',
-    'estimate-summary': 'The projector shows the results for all five questions.',
+    'estimate-result': 'The room can see the distribution, the exact answer and the room’s mean.',
+    'estimate-summary': 'The room can see the results for all five questions.',
     bridges: 'Both participants enter each other’s names and a research idea. You can end the round early.',
     'bridges-result': 'Review how the network changed and share the ideas.',
     spread: 'Encounters run in real time on the finished bridge network.',
-    'spread-result': 'The projector shows the final supporter counts.',
+    'spread-result': 'The room can see the final supporter counts.',
   };
   const next = {
     lobby: ['Start ready check', 'start'], round: ['Reveal results', 'reveal'], results: ['Return to lobby', 'lobby'],
@@ -831,6 +962,11 @@ function renderHost(state) {
   if (!state.bridges && !state.spread) panel.append(counts());
   const controls = element('div', '', { className: 'controls' });
   if (!state.demo) {
+    if (navigator.clipboard) action(controls, 'Copy join link', async () => {
+      await navigator.clipboard.writeText(new URL(playerPage, location.origin).href);
+      controls.querySelector('.feedback').textContent = 'Join link copied.';
+    }, true);
+    controls.append(element('a', 'Open join page', { href: playerPage, target: '_blank', rel: 'noopener', className: 'text-link' }));
     controls.append(element('a', 'Open projector view', { href: screenPage, target: '_blank', rel: 'noopener', className: 'text-link' }));
   }
   const estimateAction = {
@@ -854,7 +990,7 @@ function renderHost(state) {
     network: [['Start Build the Bridges', 'start']],
     'estimate-summary': [['Start Build the Bridges', 'start']],
     bridges: [['End bridge round', 'finish']],
-    'bridges-result': [[state.bridges?.ideas ? 'Hide ideas' : 'Show ideas on projector', state.bridges?.ideas ? 'hide' : 'show']],
+    'bridges-result': [[state.bridges?.ideas ? 'Hide ideas' : 'Show ideas to the room', state.bridges?.ideas ? 'hide' : 'show']],
   }[state.phase] ?? [];
   if (state.phase === 'bridges-result' && state.bridges.number === 1) {
     bridgeActions.unshift(['Start second bridge round', 'next-round']);
@@ -873,20 +1009,15 @@ function renderHost(state) {
       element('span', ' remaining · ' + state.bridges.roundCount + ' confirmed · ' + state.pendingBridges + ' pending'));
     panel.append(tally);
   }
-  const spreadCommand = {
-    'bridges-result': ['Start Pizza Model vs Laplaciano', 'start'],
-    spread: ['End idea game', 'finish'],
-  }[state.phase];
   if (state.demo && state.phase === 'spread') {
     action(controls, 'Simulate an encounter', async () => {
       await api('host/spread' + roomQuery, { action: 'simulate', round: state.round });
       await poll();
     }, true);
   }
-  if (spreadCommand) {
-    const [label, command] = spreadCommand;
-    action(controls, label, async () => {
-      await api('host/spread' + roomQuery, { action: command, round: state.round });
+  if (state.phase === 'spread') {
+    action(controls, 'End idea game', async () => {
+      await api('host/spread' + roomQuery, { action: 'finish', round: state.round });
       await poll();
     });
   }
@@ -912,6 +1043,7 @@ function renderHost(state) {
     bridgeScore(scores, 'Round', game.number);
     bridgeScore(scores, 'Connected components', game.componentsBefore + ' → ' + game.componentsAfter);
     bridgeScore(scores, 'New bridges', game.roundCount);
+    if (game.roundHostLinks) bridgeScore(scores, 'Links added by the host', game.roundHostLinks);
     if (game.number === 2) bridgeScore(scores, 'Total bridges', game.count);
     panel.append(scores);
   }
@@ -924,7 +1056,7 @@ function renderHost(state) {
   }
   if (state.networkVisible !== undefined) {
     const visible = state.networkVisible;
-    action(controls, visible ? 'Hide network on projector' : 'Show network on projector', async () => {
+    action(controls, visible ? 'Hide network from the room' : 'Show network to the room', async () => {
       await api('host/network' + roomQuery, { action: visible ? 'hide' : 'show', round: state.round });
       await poll();
     }, true);
@@ -944,12 +1076,18 @@ function renderHost(state) {
   controls.append(state.demo ? link('Back to home', '/') : link('All rooms', '/host'),
     element('p', '', { className: 'feedback', role: 'status' }));
   panel.append(controls);
+  if (state.spreadSetup) hostSpreadSetup(panel, state);
+  if (state.phase === 'spread') {
+    hostGameForm(panel, state, 'Extend the countdown', 'Add time', 'extend', [
+      ['Extra minutes', element('input', '', { id: 'extra', name: 'extra', type: 'number', min: 1, value: 1, required: true })],
+    ], ({ extra }) => api('host/spread' + roomQuery, { action: 'extend', round: state.round, minutes: Number(extra) }));
+  }
   const graph = state.spread?.graph ?? state.bridges?.graph ?? state.network;
   if (graph) {
     const network = element('section', '');
     network.append(element('h2', state.network ? 'Frozen network' : 'Current network'), networkChart(graph));
-    if (state.bridges?.count) {
-      network.append(element('p', 'Bridges added during the game are pink.', { className: 'bridge-source' }));
+    if (state.bridges?.count || state.bridges?.hostLinkCount) {
+      network.append(element('p', 'Links added during the game are pink.', { className: 'bridge-source' }));
     }
     panel.append(network);
   }
@@ -967,6 +1105,7 @@ function renderHost(state) {
     panel.classList.add('host-wide');
     renderNetworkPreviews(panel, state);
   }
+  panel.append(hostRoster(state));
   app.replaceChildren(panel);
 }
 
@@ -1043,6 +1182,17 @@ function updateConnection(text, type) {
   connection.dataset.status = type;
 }
 
+function refreshPlayerOverview(state) {
+  const overview = document.getElementById('player-room-overview');
+  if (!overview) return;
+  const key = state.bridges ? state.bridges.count : state.spread.eventCount;
+  if (overview.dataset.count === String(key)) return;
+  overview.replaceChildren();
+  if (state.bridges) appendBridgeOverview(overview, state, true);
+  else appendSpreadOverview(overview, state.spread, true);
+  overview.dataset.count = key;
+}
+
 async function poll() {
   clearTimeout(pollTimer);
   if (polling) return;
@@ -1050,20 +1200,29 @@ async function poll() {
   try {
     const endpoint = { play: 'player', host: 'host/state', screen: 'state' }[view];
     const state = await api(endpoint + roomQuery);
-    const bridgeKey = view === 'play'
-      ? [state.bridgePlayer?.pair?.id, state.bridgePlayer?.pair?.state, state.bridgePlayer?.pair?.partner]
-      : [state.bridges?.count, Boolean(state.bridges?.ideas), state.pendingBridges];
+    const bridgeKey = view === 'play' && state.phase === 'bridges' && state.bridgePlayer
+      ? [JSON.stringify(state.bridgePlayer), state.demoPartners?.join(',')]
+      : [state.bridges?.count, state.bridges?.hostLinkCount, Boolean(state.bridges?.ideas), state.pendingBridges];
     const playerSpread = state.spreadPlayer;
-    const spreadKey = view === 'play'
-      ? [playerSpread?.last?.number, playerSpread?.neighbours.map(({ color }) => color).join(',')]
+    const spreadKey = view === 'play' && state.phase === 'spread' && playerSpread
+      ? [playerSpread.last?.number, JSON.stringify(playerSpread.neighbours)]
       : [state.spread?.eventCount];
     const key = [state.phase, state.round, state.player?.name, state.player?.nameNeedsChange,
-      state.revision, state.networkVisible, view === 'host' ? state.rulesVisible : null, ...bridgeKey, ...spreadKey].join('/');
+      state.revision, state.networkVisible, view === 'host' ? state.rulesVisible : null,
+      JSON.stringify(state.participants), ...bridgeKey, ...spreadKey].join('/');
     if (key !== renderKey) {
+      const focused = document.activeElement;
+      const restoreFocus = app.contains(focused) && focused.matches('input, select, textarea');
+      const selection = restoreFocus && focused.selectionStart != null ? [focused.selectionStart, focused.selectionEnd] : null;
       if (view === 'play') renderPlayer(state);
       if (view === 'screen') renderScreen(state);
       if (view === 'host') renderHost(state);
       if (state.demo) app.prepend(demoNavigation());
+      if (restoreFocus && current?.round === state.round && current.phase === state.phase) {
+        const field = document.getElementById(focused.id);
+        field?.focus({ preventScroll: true });
+        if (selection) field?.setSelectionRange(...selection);
+      }
       renderKey = key;
     }
     current = state;
@@ -1072,6 +1231,7 @@ async function poll() {
     refreshBridgeTimer(state);
     refreshSpreadTimer(state);
     if (view === 'play') {
+      refreshPlayerOverview(state);
       refreshAnswer(state);
       animateEncounter(state);
     }

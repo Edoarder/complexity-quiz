@@ -1,4 +1,6 @@
 import { randomInt } from 'node:crypto';
+import { bridgeEdges } from './bridges.js';
+import { graphData } from './network.js';
 
 export const spreadDurationMs = 6 * 60 * 1000;
 export const spreadCodeCount = 100;
@@ -7,52 +9,36 @@ const blue = 'blue';
 const red = 'red';
 const neutral = 'neutral';
 
-function distancesFrom(adjacent, start) {
-  const distance = new Map([[start, 0]]);
-  const queue = [start];
-  for (const node of queue) {
-    for (const neighbor of adjacent[node]) {
-      if (distance.has(neighbor)) continue;
-      distance.set(neighbor, distance.get(node) + 1);
-      queue.push(neighbor);
-    }
-  }
-  return distance;
-}
-
-function chooseSeeds(adjacent, available, preferred) {
+function chooseSeeds(components, adjacent, roster, online, blueSeed, redSeed, preferredId) {
   const candidates = [];
-  for (const [offset, a] of available.entries()) {
-    if (!adjacent[a].length) continue;
-    const distance = distancesFrom(adjacent, a);
-    for (const b of available.slice(offset + 1)) {
-      if (!distance.has(b)) continue;
-      candidates.push({
-        a, b, size: distance.size, preferred: Number(a === preferred || b === preferred),
-        distancePenalty: Math.abs(distance.get(b) - 2),
-        imbalance: Math.abs(adjacent[a].length - adjacent[b].length),
-        degreeSum: adjacent[a].length + adjacent[b].length,
-      });
+  for (const component of components) {
+    const available = component.filter((node) => online.has(roster[node]));
+    for (const a of available) {
+      if (blueSeed !== undefined && a !== blueSeed) continue;
+      for (const b of available) {
+        if (a !== b && (redSeed === undefined || b === redSeed)) candidates.push([a, b]);
+      }
     }
   }
-  return candidates.sort((a, b) => b.preferred - a.preferred || b.size - a.size || a.distancePenalty - b.distancePenalty
-    || a.imbalance - b.imbalance || b.degreeSum - a.degreeSum)[0];
+  if (!candidates.length) return null;
+  const preferredIndex = roster.indexOf(preferredId);
+  const preferred = blueSeed === undefined && redSeed === undefined
+    ? candidates.filter((pair) => pair.includes(preferredIndex)) : [];
+  // Give the person rehearsing a neutral neighbour to meet when the demo graph allows it.
+  const withNeutralNeighbour = preferred.filter(([a, b]) =>
+    adjacent[preferredIndex].size > 1 || !adjacent[a].has(b));
+  const pool = withNeutralNeighbour.length ? withNeutralNeighbour : preferred.length ? preferred : candidates;
+  return pool[randomInt(pool.length)];
 }
 
-export function startSpread(bridges, online, now, preferredId) {
+export function startSpread(bridges, online, now, { preferredId, blueSeed, redSeed, duration = spreadDurationMs } = {}) {
   const { roster, baseEdges } = bridges;
-  const newEdges = bridges.links.map(({ a, b }) => [a, b]);
-  const adjacent = Array.from({ length: roster.length }, () => []);
-  for (const [a, b] of [...baseEdges, ...newEdges]) {
-    adjacent[a].push(b);
-    adjacent[b].push(a);
-  }
-
-  const available = roster.flatMap((id, index) => online.has(id) ? [index] : []);
-  const seeds = chooseSeeds(adjacent, available, roster.indexOf(preferredId));
+  const newEdges = bridgeEdges(bridges);
+  const { adjacent, components } = graphData({ nodeCount: roster.length, edges: [...baseEdges, ...newEdges] });
+  const seeds = chooseSeeds(components, adjacent, roster, online, blueSeed, redSeed, preferredId);
   if (!seeds) return null;
   const colors = roster.map(() => neutral);
-  const [first, second] = randomInt(2) ? [seeds.a, seeds.b] : [seeds.b, seeds.a];
+  const [first, second] = seeds;
   colors[first] = blue;
   colors[second] = red;
 
@@ -66,8 +52,8 @@ export function startSpread(bridges, online, now, preferredId) {
   });
 
   return {
-    roster, baseEdges, newEdges, adjacent, colors, codes,
-    deadline: now + spreadDurationMs,
+    roster, baseEdges, newEdges, adjacent: adjacent.map((neighbors) => [...neighbors]), colors, codes,
+    deadline: now + duration,
     cooldowns: roster.map(() => 0),
     encounters: [],
     ended: null,
@@ -78,9 +64,6 @@ export function encounterProblem(game, a, b, now) {
   if (!game.adjacent[a].includes(b)) return 'Enter the code of one of your neighbours.';
   if (game.colors[a] === neutral) return 'You can start encounters once you have a colour.';
   if (game.colors[a] === game.colors[b]) return 'You already share the same idea.';
-  if (game.encounters.some((event) => (event.a === a && event.b === b) || (event.a === b && event.b === a))) {
-    return 'You have already played this neighbour.';
-  }
   if (game.cooldowns[a] > now || game.cooldowns[b] > now) return 'One of you is still on cooldown. Wait a few seconds.';
   return null;
 }
@@ -123,20 +106,17 @@ export function spreadPlayer(game, id, players, now, demo = false) {
   const index = game.roster.indexOf(id);
   if (index < 0) return null;
 
-  const prior = game.encounters.flatMap((event, eventIndex) => {
-    if (event.a !== index && event.b !== index) return [];
-    return [{ event, eventIndex, other: event.a === index ? event.b : event.a }];
-  });
-  const last = prior.at(-1);
+  const eventIndex = game.encounters.findLastIndex(({ a, b }) => a === index || b === index);
+  const event = game.encounters[eventIndex];
+  const last = event ? { event, eventIndex, other: event.a === index ? event.b : event.a } : null;
   const ownSide = last?.event.a === index ? 0 : 1;
   const before = last?.event.before[ownSide];
-  const played = new Set(prior.map(({ other }) => other));
   return {
     color: game.colors[index],
     code: game.codes[index],
     cooldown: Math.max(0, Math.ceil((game.cooldowns[index] - now) / 1000)),
     neighbours: game.adjacent[index].map((node) => ({
-      name: players[game.roster[node]].name, color: game.colors[node], played: played.has(node),
+      name: players[game.roster[node]].name, color: game.colors[node],
       ...(demo && players[game.roster[node]].simulated ? { code: game.codes[node] } : {}),
     })),
     last: last ? {
